@@ -318,7 +318,8 @@ function regroupByDate_(ss) {
   const need = {}; // EventID ใหม่ → { d, date }
   const used = {}; // EventID ที่ยังมีรายการอ้างถึง
   let moved = 0;
-  const remap = (sh, eidCol, timeCol, width) => {
+  // create = true: วันที่ของรายการสร้างรอบใหม่ได้ (เช็คอิน/ผู้ลงทะเบียน) · false (Log): ใช้เฉพาะรอบที่มีข้อมูลจริงแล้ว วันอื่นปล่อยว่าง
+  const remap = (sh, eidCol, timeCol, width, create) => {
     if (!sh) return;
     const lastR = sh.getLastRow();
     if (lastR < 2) return;
@@ -328,9 +329,10 @@ function regroupByDate_(ss) {
       const lg = legacy[cur];
       if (!lg) return [cur];
       const tm = r[timeCol];
-      if (!(tm instanceof Date)) { used[cur] = true; return [cur]; }
+      if (!(tm instanceof Date)) return create ? (used[cur] = true, [cur]) : [''];
       const date = Utilities.formatDate(tm, TZ, 'yyyy-MM-dd');
       const nid = eventId_(lg.d, date);
+      if (!create) return [need[nid] ? nid : ''];
       need[nid] = { d: lg.d, date };
       used[nid] = true;
       if (nid !== cur) moved++;
@@ -338,9 +340,9 @@ function regroupByDate_(ss) {
     });
     sh.getRange(2, eidCol + 1, col.length, 1).setValues(col);
   };
-  remap(ss.getSheetByName(SHEET.CHECKINS), K.EID, K.TIME, CHECKIN_HEADERS.length);
-  remap(ss.getSheetByName(SHEET.REG), R.EID, R.TIME, REG_HEADERS.length);
-  remap(ss.getSheetByName(SHEET.LOG), 6, 0, LOG_HEADERS.length);
+  remap(ss.getSheetByName(SHEET.CHECKINS), K.EID, K.TIME, CHECKIN_HEADERS.length, true);
+  remap(ss.getSheetByName(SHEET.REG), R.EID, R.TIME, REG_HEADERS.length, true);
+  remap(ss.getSheetByName(SHEET.LOG), 6, 0, LOG_HEADERS.length, false); // Log ไม่สร้างรอบ
 
   const rows = evRows.map((r) => { const x = r.slice(); x[E.DATE] = dateStr_(x[E.DATE]); return x; });
   const have = {};
@@ -477,6 +479,7 @@ const ROUTES = {
   myEvents: (p) => myEvents_(p),
   allEvents: (p) => allEvents_(p),
   moveEvent: (p) => moveEvent_(p),
+  deleteEvent: (p) => deleteEvent_(p),
   createEvent: (p) => createEvent_(p),
   setEventStatus: (p) => setEventStatus_(p),
   getEventCode: (p) => { const a = eventAuth_(p, true); return { code: a.ev.code, event: evOut_(a.ev) }; },
@@ -700,6 +703,31 @@ function allEvents_(p) {
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
     .map((e) => Object.assign(evOut_(e), sums[e.id] || { companies: 0, people: 0 }));
   return { districts: readDistricts_(), events, today: today_() };
+}
+
+/** ลบรอบงานที่ว่างจริง (ไม่มีบริษัทเช็คอินและไม่มีผู้ลงทะเบียน) — แอดมินส่วนกลางเท่านั้น รอบที่มีข้อมูลลบไม่ได้ */
+function deleteEvent_(p) {
+  const user = auth_(p.token, 'central');
+  const ev = findEvent_(p.e);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new AppError('BUSY', 'ระบบไม่ว่าง กรุณาลองอีกครั้ง');
+  try {
+    const hasRows = (sh, col) => !!sh && sh.getLastRow() >= 2
+      && sh.getRange(2, col + 1, sh.getLastRow() - 1, 1).getValues().some((r) => String(r[0]).trim() === ev.id);
+    if (hasRows(sheet_(SHEET.CHECKINS), K.EID) || hasRows(ss_().getSheetByName(SHEET.REG), R.EID)) {
+      throw new AppError('NOT_EMPTY', 'รอบนี้มีข้อมูลการลงทะเบียน ลบไม่ได้');
+    }
+    const evSh = sheet_(SHEET.EVENTS);
+    const i = readEventsRaw_(evSh).findIndex((e) => e.id === ev.id);
+    if (i < 0) throw new AppError('NO_EVENT', 'ไม่พบรอบงานนี้');
+    evSh.deleteRow(i + 2);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+  invalidateEvents_();
+  log_('EVENT_DELETE', { id: ev.id, name: `ลบรอบว่าง ${districtName_(ev.d)} ${ev.date}` }, 0, user, ev.id);
+  return { deleted: ev.id };
 }
 
 /** แก้ EventID ของแถวในคอลัมน์ที่ระบุ (เช่นย้ายรอบไปเขตอื่น) */

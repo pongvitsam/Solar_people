@@ -399,7 +399,7 @@
           <td><select data-move="${escapeHtml(e.id)}" aria-label="เขตของรอบนี้">${evAll.districts.map((d) => `<option value="${escapeHtml(d.id)}" ${d.id === e.d ? 'selected' : ''}>${escapeHtml(d.name)}</option>`).join('')}</select></td>
           <td><span class="ev-status ${e.status}">${e.status === 'closed' ? 'ปิดแล้ว' : 'เปิดอยู่'}</span></td>
           <td>${e.companies}</td><td>${e.people}</td>
-          <td style="text-align:right"><button class="btn btn-ghost" type="button" data-open="${escapeHtml(e.id)}">เข้าไปดู</button></td>
+          <td style="text-align:right"><button class="btn btn-ghost" type="button" data-open="${escapeHtml(e.id)}">เข้าไปดู</button>${e.companies === 0 && e.people === 0 ? ` <button class="btn btn-ghost" type="button" data-del="${escapeHtml(e.id)}" title="ลบรอบที่ไม่มีข้อมูล">🗑 ลบรอบว่าง</button>` : ''}</td>
         </tr>`).join('');
         $('allEvents').innerHTML = rows || '<tr><td colspan="6" class="muted">ยังไม่มีรอบงาน</td></tr>';
       }
@@ -411,7 +411,21 @@
           renderAllEvents();
         } catch (err) { toast(err.message, 'error'); }
       }
-      $('allEvents').addEventListener('click', (e) => {
+      $('allEvents').addEventListener('click', async (e) => {
+        const d = e.target.closest('[data-del]');
+        if (d) {
+          const ev = evAll.events.find((x) => x.id === d.dataset.del);
+          if (!ev || !confirm(`ลบรอบวันที่ ${App.fmtDate(ev.date)} (${ev.dn}) ซึ่งไม่มีข้อมูลการลงทะเบียน?`)) return;
+          d.disabled = true;
+          try {
+            await App.postRetry('deleteEvent', { token: s.token, e: ev.id });
+            const cur = App.ev.get();
+            if (cur && cur.id === ev.id) App.ev.clear();
+            toast('ลบรอบแล้ว', 'ok');
+            await loadAllEvents();
+          } catch (err) { toast(err.message, 'error'); d.disabled = false; }
+          return;
+        }
         const b = e.target.closest('[data-open]');
         if (!b) return;
         const ev = evAll.events.find((x) => x.id === b.dataset.open);
