@@ -147,7 +147,7 @@
     </form>
   </dialog>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="js/qrcode.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <script src="js/config.js?v=14"></script>
   <script src="js/common.js?v=17"></script>
@@ -305,7 +305,7 @@
           new QRCode($('qr'), { text: url, width: QR_SIZE, height: QR_SIZE, correctLevel: QRCode.CorrectLevel.H });
           addLogo();
         } else {
-          $('qr').textContent = 'โหลดตัวสร้าง QR ไม่สำเร็จ';
+          $('qr').innerHTML = '<span style="color:#b00020;font-size:1rem;line-height:1.4">โหลดตัวสร้าง QR ไม่สำเร็จ — ลองรีเฟรชหน้า (Ctrl+F5) หรือคัดลอกลิงก์ด้านข้างไปสร้าง QR เอง</span>';
         }
       }
       async function loadCode() {
