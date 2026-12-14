@@ -82,7 +82,6 @@
       <div class="chips" role="group" aria-label="กรองสถานะ">
         <button class="chip" type="button" data-filter="all" aria-pressed="true">ทั้งหมด <b id="fAll">0</b></button>
         <button class="chip" type="button" data-filter="pending" aria-pressed="false">ยังไม่มา <b id="fPending">0</b></button>
-        <button class="chip" type="button" data-filter="arrived" aria-pressed="false">มาแล้ว <b id="fArrived">0</b></button>
         <button class="chip" type="button" data-filter="offlist" aria-pressed="false">นอกรายชื่อ <b id="fOff">0</b></button>
         <button class="chip" type="button" id="addOfflist" title="ผู้เข้างานจากบริษัทที่ไม่อยู่ในรายชื่อ">+ บริษัทนอกรายชื่อ</button>
       </div>
@@ -316,7 +315,6 @@
         const base = d.companies.filter((c) => matches(c, query));
         $('fAll').textContent = base.length;
         $('fPending').textContent = base.filter((c) => !c.arrived).length;
-        $('fArrived').textContent = base.filter((c) => c.arrived).length;
         const offBase = (d.offlist || []).filter((c) => matches(c, query));
         $('fOff').textContent = offBase.length;
 
@@ -352,7 +350,7 @@
               </div>
             </div>
             <div class="item-actions">
-            <button class="btn btn-ghost" data-people="${escapeHtml(c.id)}" title="ดู/เพิ่มรายชื่อผู้เข้างานของบริษัทนี้">👥 ผู้เข้างาน${c.self ? ` (${c.self})` : ''}</button>
+            <button class="btn btn-ghost" data-people="${escapeHtml(c.id)}" title="ดู/เพิ่มรายชื่อผู้เข้างานของบริษัทนี้">👥 เพิ่มผู้เข้างาน${c.self ? ` (${c.self})` : ''}</button>
             ${isAdmin() && c.arrived && c.id ? `<button class="btn btn-ghost" data-move="${escapeHtml(c.id)}" title="ย้ายไปรอบวันอื่นของเขตนี้">📅 ย้ายวัน</button>` : ''}
             ${c.offlist ? '' : c.staff
               ? (isAdmin()
@@ -593,7 +591,7 @@
         }
       });
 
-      // แก้จำนวนที่เจ้าหน้าที่บันทึกไว้ (เฉพาะผู้ดูแลระบบ) — ไม่รวมคนที่ลงทะเบียนเอง ซึ่งลบรายคนได้ที่ปุ่ม "ผู้เข้างาน"
+      // แก้จำนวนที่เจ้าหน้าที่บันทึกไว้ (เฉพาะผู้ดูแลระบบ) — ไม่รวมคนที่ลงทะเบียนเอง ซึ่งลบรายคนได้ที่ปุ่ม "เพิ่มผู้เข้างาน"
       function openEdit(c) {
         if (!c) return;
         state.target = c;
@@ -601,7 +599,7 @@
         $('editName').textContent = c.name;
         $('editCount').value = Math.max(1, (c.count || 1) - self);
         $('editSelf').hidden = !self;
-        $('editSelf').textContent = self ? `ยังไม่รวมผู้ที่ลงทะเบียนรายคนอีก ${self} คน (แก้ได้ที่ปุ่ม "ผู้เข้างาน")` : '';
+        $('editSelf').textContent = self ? `ยังไม่รวมผู้ที่ลงทะเบียนรายคนอีก ${self} คน (แก้ได้ที่ปุ่ม "เพิ่มผู้เข้างาน")` : '';
         $('editDialog').showModal();
         $('editCount').select();
       }
