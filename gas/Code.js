@@ -931,7 +931,8 @@ function setEventCell_(eid, col, value) {
 /** เปิด/ปิดรอบงาน (ปิดแล้วเจ้าหน้าที่และผู้เข้างานลงทะเบียนเพิ่มไม่ได้ แอดมินยังแก้ไขได้) */
 function setEventStatus_(p) {
   const { user, ev } = eventAuth_(p, true);
-  const status = p.status === EV_CLOSED ? EV_CLOSED : EV_OPEN;
+  if (p.status !== EV_OPEN && p.status !== EV_CLOSED) throw new AppError('BAD_INPUT', 'สถานะรอบงานไม่ถูกต้อง');
+  const status = p.status;
   setEventCell_(ev.id, E.STATUS, status);
   log_(status === EV_CLOSED ? 'EVENT_CLOSE' : 'EVENT_OPEN', { id: ev.id, name: `${districtName_(ev.d)} ${ev.date}` }, 0, user, ev.id);
   return { event: evOut_(Object.assign({}, ev, { status })) };
@@ -1164,8 +1165,8 @@ function mutateCheckin_(ev, id, fn) {
 }
 
 function validCount_(v) {
-  const count = Math.floor(Number(v));
-  if (!(count >= 1 && count <= 999)) throw new AppError('BAD_INPUT', 'จำนวนคนต้องอยู่ระหว่าง 1–999');
+  const count = (v === null || v === undefined || String(v).trim() === '') ? NaN : Number(v);
+  if (!(Number.isInteger(count) && count >= 1 && count <= 999)) throw new AppError('BAD_INPUT', 'จำนวนคนต้องอยู่ระหว่าง 1–999');
   return count;
 }
 
@@ -1802,7 +1803,9 @@ function login_(p) {
     throw new AppError('LOGIN_FAILED', 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง หรือบัญชีถูกปิดการใช้งาน');
   }
   const token = Utilities.getUuid();
-  CacheService.getScriptCache().put('s_' + token, JSON.stringify({ u: user.username, g: SESSION_GEN, t: Date.now() }), SESSION_TTL_SEC);
+  const pv = pwVersion_(user.username);
+  if (pv) setPwVersion_(user.username, pv); // ต่ออายุตัวบันทึกเวอร์ชันรหัสผ่านให้อยู่นานกว่าเซสชันนี้
+  CacheService.getScriptCache().put('s_' + token, JSON.stringify({ u: user.username, g: SESSION_GEN, pv }), SESSION_TTL_SEC);
   return { token, user };
 }
 
@@ -1820,9 +1823,8 @@ function auth_(token, needAdmin) {
     CacheService.getScriptCache().remove('s_' + token);
     throw new AppError('SESSION_EXPIRED', 'บัญชีนี้ถูกปิดการใช้งาน');
   }
-  // เปลี่ยน/รีเซตรหัสผ่านแล้ว: เซสชันที่ล็อกอินก่อนหน้านั้นใช้ต่อไม่ได้
-  const pwt = Number(CacheService.getScriptCache().get(pwChangedKey_(user.username)) || 0);
-  if (pwt && !(Number(sess.t) > pwt)) {
+  // เปลี่ยน/รีเซตรหัสผ่านแล้ว: เซสชันที่ล็อกอินก่อนหน้านั้นใช้ต่อไม่ได้ (เทียบ "เวอร์ชันรหัสผ่าน" ไม่ใช้เวลา จึงไม่พลาดในมิลลิวินาทีเดียวกัน)
+  if ((sess.pv || '') !== pwVersion_(user.username)) {
     CacheService.getScriptCache().remove('s_' + token);
     throw new AppError('SESSION_EXPIRED', 'รหัสผ่านถูกเปลี่ยน กรุณาเข้าสู่ระบบใหม่');
   }
@@ -1857,8 +1859,9 @@ function checkAssignable_(me, districts) {
   }
 }
 
-const pwChangedKey_ = (username) => 'pwt_' + String(username).trim().toLowerCase();
-const markPwChanged_ = (username, ts) => CacheService.getScriptCache().put(pwChangedKey_(username), String(ts), SESSION_TTL_SEC);
+const pwVerKey_ = (username) => 'pwv_' + String(username).trim().toLowerCase();
+const pwVersion_ = (username) => CacheService.getScriptCache().get(pwVerKey_(username)) || '';
+const setPwVersion_ = (username, v) => CacheService.getScriptCache().put(pwVerKey_(username), v, SESSION_TTL_SEC);
 
 /** ผู้ใช้เปลี่ยนรหัสผ่านของตัวเอง (ต้องใส่รหัสเดิม) — เซสชันอื่นของบัญชีนี้ถูกเลิก คืน token ใหม่ให้เครื่องที่เปลี่ยน */
 function changePassword_(p) {
@@ -1878,11 +1881,11 @@ function changePassword_(p) {
     }
     sh.getRange(i + 2, U.PASS + 1).setNumberFormat('@').setValue(pw);
     invalidateUsers_();
-    const now = Date.now();
-    markPwChanged_(me.username, now);
+    const pv = Utilities.getUuid();
+    setPwVersion_(me.username, pv);
     token = Utilities.getUuid();
     CacheService.getScriptCache().remove('s_' + p.token);
-    CacheService.getScriptCache().put('s_' + token, JSON.stringify({ u: me.username, g: SESSION_GEN, t: now + 1 }), SESSION_TTL_SEC);
+    CacheService.getScriptCache().put('s_' + token, JSON.stringify({ u: me.username, g: SESSION_GEN, pv }), SESSION_TTL_SEC);
   } finally {
     lock.releaseLock();
   }
@@ -1903,7 +1906,7 @@ function setPassword_(p) {
     sh.getRange(i + 2, U.PASS + 1).setNumberFormat('@').setValue(pw);
     invalidateUsers_();
     // บังคับให้เจ้าของบัญชีล็อกอินใหม่ด้วยรหัสใหม่ (ถ้าแอดมินตั้งรหัสให้ตัวเอง เครื่องนี้ต้องล็อกอินใหม่ด้วย)
-    markPwChanged_(toUser_(values[i]).username, Date.now());
+    setPwVersion_(toUser_(values[i]).username, Utilities.getUuid());
   } finally {
     lock.releaseLock();
   }
