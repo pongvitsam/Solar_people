@@ -32,8 +32,15 @@ const U = { USERNAME: 0, NAME: 1, ROLE: 2, ACTIVE: 3, CREATED: 4, PASS: 5, DISTR
 
 const LOG_HEADERS = ['เวลา', 'Action', 'CompanyID', 'ชื่อบริษัท', 'จำนวนคน', 'ผู้ทำรายการ', 'EventID'];
 
-/** เขต (12 เขต) */
+/** เขต: [รหัส, ชื่อ] — กฟต./กฟฉ./กฟก./กฟน. ภาคละ 3 เขต + สำนักงานใหญ่ (แก้ชื่อได้ในแท็บ Districts ภายหลัง) */
 const DISTRICT_HEADERS = ['รหัสเขต', 'ชื่อเขต'];
+const DISTRICT_LIST = [
+  ['D01', 'กฟต.1'], ['D02', 'กฟต.2'], ['D03', 'กฟต.3'],
+  ['D04', 'กฟฉ.1'], ['D05', 'กฟฉ.2'], ['D06', 'กฟฉ.3'],
+  ['D07', 'กฟก.1'], ['D08', 'กฟก.2'], ['D09', 'กฟก.3'],
+  ['D10', 'กฟน.1'], ['D11', 'กฟน.2'], ['D12', 'กฟน.3'],
+  ['HQ', 'สนญ.'],
+];
 
 /** รอบงาน = เขต + วันที่ (1 เขตมี 1 รอบต่อวัน) ข้อมูลเช็คอิน/ผู้ลงทะเบียน/Log ผูกกับ EventID */
 const EVENT_HEADERS = ['EventID', 'รหัสเขต', 'วันที่', 'รหัสงาน (QR)', 'สถานะ', 'สร้างโดย', 'สร้างเมื่อ'];
@@ -174,9 +181,7 @@ function ensureSchema_(ss) {
   const dist = ensureSheet_(ss, SHEET.DISTRICTS, DISTRICT_HEADERS);
   dist.getRange('A:B').setNumberFormat('@');
   if (dist.getLastRow() < 2) {
-    const rows = [];
-    for (let i = 1; i <= 12; i++) rows.push(['D' + ('0' + i).slice(-2), 'เขต ' + i]);
-    dist.getRange(2, 1, rows.length, 2).setValues(rows);
+    dist.getRange(2, 1, DISTRICT_LIST.length, 2).setValues(DISTRICT_LIST);
   }
   dist.setColumnWidth(2, 220);
 
@@ -201,7 +206,7 @@ function ensureSchema_(ss) {
  * - ไม่ลบข้อมูลเดิม (คอลัมน์ E–H ของ Companies ยังอยู่) และสำรองแท็บ Companies ไว้ก่อน
  * แก้ MIGRATE_DISTRICT / MIGRATE_DATE ด้านล่างให้ตรงกับเขตและวันที่ของงานที่ทำไปแล้ว (วันที่เว้นว่าง = ใช้วันที่ของข้อมูลแรกสุด)
  */
-const MIGRATE_DISTRICT = 'D01';
+const MIGRATE_DISTRICT = 'HQ'; // สนญ.
 const MIGRATE_DATE = ''; // รูปแบบ yyyy-MM-dd
 
 function migrateToEvents() {
@@ -373,6 +378,58 @@ function regroupEventsByDate() {
     const g = regroupByDate_(ss);
     SpreadsheetApp.flush();
     Logger.log('✅ แยกข้อมูลเป็น ' + g.events + ' รอบตามวันที่ (ย้ายรายการ ' + g.moved + ')');
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * รันใน editor หนึ่งครั้ง: ตั้งรายชื่อเขตตาม DISTRICT_LIST (เขียนทับแท็บ Districts) และย้ายรอบที่ได้จากการย้ายข้อมูลเดิม
+ * (ผู้สร้าง = migrate) ไปเป็นของ MOVE_LEGACY_TO — รอบที่เจ้าหน้าที่เปิดเองผ่านหน้าเว็บไม่ถูกแตะ
+ */
+const MOVE_LEGACY_TO = 'HQ';
+
+function setupDistricts() {
+  const props = PropertiesService.getScriptProperties();
+  const ss = SpreadsheetApp.openById(props.getProperty('SPREADSHEET_ID'));
+  SS_CACHE_ = ss;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    ensureSchema_(ss);
+    const dist = ss.getSheetByName(SHEET.DISTRICTS);
+    const last = dist.getLastRow();
+    if (last >= 2) dist.getRange(2, 1, last - 1, 2).clearContent();
+    dist.getRange(2, 1, DISTRICT_LIST.length, 2).setNumberFormat('@').setValues(DISTRICT_LIST);
+    CacheService.getScriptCache().removeAll(['districts']);
+
+    // รอบจากการย้ายข้อมูลเดิม → MOVE_LEGACY_TO
+    const evSh = ss.getSheetByName(SHEET.EVENTS);
+    const evLast = evSh.getLastRow();
+    let moved = 0;
+    if (evLast >= 2) {
+      const rows = evSh.getRange(2, 1, evLast - 1, EVENT_HEADERS.length).getValues();
+      const ids = {};
+      rows.forEach((r) => { ids[String(r[E.ID]).trim()] = true; });
+      rows.forEach((r, i) => {
+        if (String(r[E.BY]).trim() !== 'migrate') return;
+        const old = String(r[E.ID]).trim();
+        const date = dateStr_(r[E.DATE]);
+        const nid = eventId_(MOVE_LEGACY_TO, date);
+        if (old === nid) return;
+        if (ids[nid]) { Logger.log('ข้าม ' + old + ': มีรอบ ' + nid + ' อยู่แล้ว'); return; }
+        evSh.getRange(i + 2, E.ID + 1, 1, 2).setNumberFormat('@').setValues([[nid, MOVE_LEGACY_TO]]);
+        renameEid_(ss.getSheetByName(SHEET.CHECKINS), K.EID, old, nid);
+        renameEid_(ss.getSheetByName(SHEET.REG), R.EID, old, nid);
+        renameEid_(ss.getSheetByName(SHEET.LOG), 6, old, nid);
+        ids[nid] = true;
+        moved++;
+      });
+    }
+    CacheService.getScriptCache().removeAll(['events']);
+    bumpListGen_();
+    SpreadsheetApp.flush();
+    Logger.log('✅ ตั้งเขตแล้ว ' + DISTRICT_LIST.length + ' เขต · ย้ายรอบเดิมไป ' + MOVE_LEGACY_TO + ' จำนวน ' + moved + ' รอบ');
   } finally {
     lock.releaseLock();
   }
