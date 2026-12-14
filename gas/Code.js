@@ -277,11 +277,102 @@ function migrateToEvents() {
       users.getRange(2, U.DISTRICTS + 1, uLast - 1, 1).setValues(cur.map((r) => [String(r[0] || '').trim() || 'ALL']));
     }
 
+    // ข้อมูลที่ผ่านมาแล้ว: แยกเป็นรอบตามวันที่จริงของแต่ละรายการ (ถ้าไม่ได้กำหนด MIGRATE_DATE)
+    if (!MIGRATE_DATE) {
+      const g = regroupByDate_(ss);
+      Logger.log('แยกตามวันที่: ' + g.events + ' รอบ, ย้ายรายการ ' + g.moved);
+    }
+
     props.setProperty('MIGRATED_EVENTS', '1');
     CacheService.getScriptCache().removeAll(['users', 'events', 'districts', 'cidx']);
     SpreadsheetApp.flush();
     Logger.log('✅ ย้ายข้อมูลแล้ว: รอบงาน ' + eid + ' · บริษัทที่มาแล้ว ' + rows.length + ' · ผู้ลงทะเบียน ' + regVals.length + ' คน');
     Logger.log('แท็บสำรอง: สำรอง_ก่อนย้ายเขต_' + ts + ' — ต่อไป: clasp update-deployment');
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * แยกข้อมูลของรอบที่ migrateToEvents() สร้างไว้ (ผู้สร้าง = migrate) ออกเป็นรอบตามวันที่จริงของแต่ละรายการ
+ * (เช็คอิน/ผู้ลงทะเบียน/Log ใช้เวลาของรายการเอง ตามเวลาไทย) — รอบของวันที่ผ่านมาแล้วตั้งเป็น "ปิดแล้ว" (แอดมินยังเข้าดู/แก้ได้)
+ * เรียกภายใน lock ของผู้เรียก — รันซ้ำได้ ไม่ทำอะไรถ้าแยกแล้ว
+ */
+function regroupByDate_(ss) {
+  const evSh = ss.getSheetByName(SHEET.EVENTS);
+  const last = evSh.getLastRow();
+  if (last < 2) return { moved: 0, events: 0 };
+  const evRows = evSh.getRange(2, 1, last - 1, EVENT_HEADERS.length).getValues();
+  const legacy = {};
+  evRows.forEach((r) => {
+    if (String(r[E.BY]).trim() === 'migrate') {
+      legacy[String(r[E.ID]).trim()] = { d: String(r[E.DIST]).trim().toUpperCase(), code: String(r[E.CODE]).trim().toUpperCase() };
+    }
+  });
+  if (!Object.keys(legacy).length) return { moved: 0, events: 0 };
+  const need = {}; // EventID ใหม่ → { d, date }
+  const used = {}; // EventID ที่ยังมีรายการอ้างถึง
+  let moved = 0;
+  const remap = (sh, eidCol, timeCol, width) => {
+    if (!sh) return;
+    const lastR = sh.getLastRow();
+    if (lastR < 2) return;
+    const vals = sh.getRange(2, 1, lastR - 1, width).getValues();
+    const col = vals.map((r) => {
+      const cur = String(r[eidCol] || '').trim();
+      const lg = legacy[cur];
+      if (!lg) return [cur];
+      const tm = r[timeCol];
+      if (!(tm instanceof Date)) { used[cur] = true; return [cur]; }
+      const date = Utilities.formatDate(tm, TZ, 'yyyy-MM-dd');
+      const nid = eventId_(lg.d, date);
+      need[nid] = { d: lg.d, date };
+      used[nid] = true;
+      if (nid !== cur) moved++;
+      return [nid];
+    });
+    sh.getRange(2, eidCol + 1, col.length, 1).setValues(col);
+  };
+  remap(ss.getSheetByName(SHEET.CHECKINS), K.EID, K.TIME, CHECKIN_HEADERS.length);
+  remap(ss.getSheetByName(SHEET.REG), R.EID, R.TIME, REG_HEADERS.length);
+  remap(ss.getSheetByName(SHEET.LOG), 6, 0, LOG_HEADERS.length);
+
+  const rows = evRows.map((r) => { const x = r.slice(); x[E.DATE] = dateStr_(x[E.DATE]); return x; });
+  const have = {};
+  rows.forEach((r) => { have[String(r[E.ID]).trim()] = true; });
+  const today = today_();
+  Object.keys(need).forEach((nid) => {
+    if (!have[nid]) rows.push([nid, need[nid].d, need[nid].date, newEventCode_(), need[nid].date < today ? EV_CLOSED : EV_OPEN, 'migrate', new Date()]);
+  });
+  const freedCodes = [];
+  const kept = rows.filter((r) => {
+    const id = String(r[E.ID]).trim();
+    if (legacy[id] && !used[id]) { freedCodes.push(legacy[id].code); return false; }
+    return true;
+  });
+  // รอบเดิมที่ถูกแยกจนว่าง: ให้รหัส QR เดิมไปอยู่รอบล่าสุด (QR ที่พิมพ์ไว้ยังใช้ได้ถ้าลิงก์ตรง)
+  const newest = Object.keys(need).sort((a, b) => (need[a].date < need[b].date ? 1 : -1))[0];
+  if (freedCodes.length && newest) kept.forEach((r) => { if (String(r[E.ID]).trim() === newest) r[E.CODE] = freedCodes[0]; });
+  evSh.getRange(2, 1, last - 1, EVENT_HEADERS.length).clearContent();
+  const range = evSh.getRange(2, 1, kept.length, EVENT_HEADERS.length);
+  range.setNumberFormats(kept.map(() => ['@', '@', '@', '@', '@', '@', 'dd/MM/yyyy HH:mm:ss']));
+  range.setValues(kept);
+  CacheService.getScriptCache().removeAll(['events']);
+  bumpListGen_();
+  return { moved, events: Object.keys(need).length };
+}
+
+/** รันใน editor: ใช้เมื่อรัน migrateToEvents() ไปแล้วแต่ข้อมูลยังรวมอยู่ในรอบเดียว — แยกเป็นรอบตามวันที่จริง */
+function regroupEventsByDate() {
+  const props = PropertiesService.getScriptProperties();
+  const ss = SpreadsheetApp.openById(props.getProperty('SPREADSHEET_ID'));
+  SS_CACHE_ = ss;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const g = regroupByDate_(ss);
+    SpreadsheetApp.flush();
+    Logger.log('✅ แยกข้อมูลเป็น ' + g.events + ' รอบตามวันที่ (ย้ายรายการ ' + g.moved + ')');
   } finally {
     lock.releaseLock();
   }
@@ -327,6 +418,8 @@ const ROUTES = {
   me: (p) => ({ user: auth_(p.token) }),
   // รอบงาน
   myEvents: (p) => myEvents_(p),
+  allEvents: (p) => allEvents_(p),
+  moveEvent: (p) => moveEvent_(p),
   createEvent: (p) => createEvent_(p),
   setEventStatus: (p) => setEventStatus_(p),
   getEventCode: (p) => { const a = eventAuth_(p, true); return { code: a.ev.code, event: evOut_(a.ev) }; },
@@ -525,6 +618,72 @@ function myEvents_(p) {
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
     .map(evOut_);
   return { districts, events, today: today_() };
+}
+
+/** ทุกรอบงานของทุกเขต พร้อมจำนวนบริษัท/คน (แอดมินส่วนกลางเท่านั้น) สำหรับเข้าไปดู/ย้ายเขต */
+function allEvents_(p) {
+  auth_(p.token, 'central');
+  const sums = {};
+  const add = (eid, comp, ppl) => { const s = sums[eid] || (sums[eid] = { companies: 0, people: 0 }); s.companies += comp; s.people += ppl; };
+  const ck = sheet_(SHEET.CHECKINS);
+  if (ck.getLastRow() >= 2) {
+    ck.getRange(2, 1, ck.getLastRow() - 1, CHECKIN_HEADERS.length).getValues().forEach((r) => {
+      const eid = String(r[K.EID]).trim();
+      if (eid) add(eid, 1, Number(r[K.COUNT]) || 0);
+    });
+  }
+  const reg = ss_().getSheetByName(SHEET.REG);
+  if (reg && reg.getLastRow() >= 2) {
+    reg.getRange(2, 1, reg.getLastRow() - 1, REG_HEADERS.length).getValues().forEach((r) => {
+      const eid = String(r[R.EID]).trim();
+      if (eid) add(eid, 0, 1);
+    });
+  }
+  const events = readEvents_().slice()
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+    .map((e) => Object.assign(evOut_(e), sums[e.id] || { companies: 0, people: 0 }));
+  return { districts: readDistricts_(), events, today: today_() };
+}
+
+/** แก้ EventID ของแถวในคอลัมน์ที่ระบุ (เช่นย้ายรอบไปเขตอื่น) */
+function renameEid_(sh, eidCol, from, to) {
+  if (!sh) return 0;
+  const last = sh.getLastRow();
+  if (last < 2) return 0;
+  const rng = sh.getRange(2, eidCol + 1, last - 1, 1);
+  let n = 0;
+  rng.setValues(rng.getValues().map((r) => { if (String(r[0]).trim() === from) { n++; return [to]; } return [r[0]]; }));
+  return n;
+}
+
+/** ย้ายรอบงานไปเขตอื่น (แอดมินส่วนกลาง): ใช้กับข้อมูลเดิมที่ยังไม่ทราบเขต — EventID เปลี่ยนตามเขตใหม่ */
+function moveEvent_(p) {
+  const user = auth_(p.token, 'central');
+  const ev = findEvent_(p.e);
+  const nd = String(p.d || '').trim().toUpperCase();
+  if (!findDistrictRow_(nd)) throw new AppError('BAD_INPUT', 'ไม่พบเขตนี้');
+  if (nd === ev.d) return { event: evOut_(ev) };
+  const nid = eventId_(nd, ev.date);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new AppError('BUSY', 'ระบบไม่ว่าง กรุณาลองอีกครั้ง');
+  try {
+    const evSh = sheet_(SHEET.EVENTS);
+    const raw = readEventsRaw_(evSh);
+    if (raw.some((e) => e.id === nid)) throw new AppError('DUPLICATE', 'เขตปลายทางมีรอบงานวันที่นี้อยู่แล้ว');
+    const i = raw.findIndex((e) => e.id === ev.id);
+    if (i < 0) throw new AppError('NO_EVENT', 'ไม่พบรอบงานนี้');
+    evSh.getRange(i + 2, E.ID + 1, 1, 2).setNumberFormat('@').setValues([[nid, nd]]);
+    renameEid_(sheet_(SHEET.CHECKINS), K.EID, ev.id, nid);
+    renameEid_(sheet_(SHEET.REG), R.EID, ev.id, nid);
+    renameEid_(sheet_(SHEET.LOG), 6, ev.id, nid);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+  invalidateEvents_();
+  dropListCache_(ev.id);
+  log_('EVENT_MOVE', { id: nid, name: `ย้ายรอบ ${ev.date} จาก ${districtName_(ev.d)} ไป ${districtName_(nd)}` }, 0, user, nid);
+  return { event: evOut_({ id: nid, d: nd, date: ev.date, status: ev.status }) };
 }
 
 /** เปิดรอบงานของเขต+วันที่ (มีอยู่แล้วคืนรอบเดิม) — เจ้าหน้าที่เปิดได้เฉพาะวันนี้ แอดมินเปิดวันไหนก็ได้ */

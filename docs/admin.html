@@ -74,6 +74,15 @@
       </section>
 
       <div id="usersSection">
+      <div class="section-title"><h1>รอบงานทั้งหมด (ทุกเขต)</h1></div>
+      <p class="muted no-print" style="margin:-6px 0 10px;font-size:.9rem">ข้อมูลที่ผ่านมาแล้วถูกรวมเป็นรอบตามวันที่ของแต่ละวัน กด "เข้าไปดู" เพื่อเปิดดู/แก้ไข ถ้าเขตยังไม่ถูกต้องเลือกเขตใหม่ในช่อง "เขต" ได้</p>
+      <div class="card table-wrap no-print" style="margin-bottom:24px">
+        <table>
+          <thead><tr><th>วันที่</th><th>เขต</th><th>สถานะ</th><th>บริษัท</th><th>ผู้เข้างาน (คน)</th><th></th></tr></thead>
+          <tbody id="allEvents"><tr><td colspan="6" class="muted">กำลังโหลด…</td></tr></tbody>
+        </table>
+      </div>
+
       <div class="section-title">
         <h1>เพิ่มเจ้าหน้าที่</h1>
         <a class="btn btn-ghost" id="sheetLink" href="#" target="_blank" rel="noopener" hidden>เปิด Google Sheet ↗</a>
@@ -382,8 +391,55 @@
       });
 
       // รายการผู้ใช้/เขต: เฉพาะผู้ดูแลส่วนกลาง — ผู้ดูแลเขตเห็นเฉพาะรอบงาน QR ส่งออก รีเซต
+      /* ---------- รอบงานทั้งหมด (แอดมินส่วนกลาง): เข้าไปดู / ย้ายเขต ---------- */
+      const evAll = { districts: [], events: [] };
+      function renderAllEvents() {
+        const rows = evAll.events.map((e) => `<tr>
+          <td><b>${escapeHtml(App.fmtDate(e.date))}</b></td>
+          <td><select data-move="${escapeHtml(e.id)}" aria-label="เขตของรอบนี้">${evAll.districts.map((d) => `<option value="${escapeHtml(d.id)}" ${d.id === e.d ? 'selected' : ''}>${escapeHtml(d.name)}</option>`).join('')}</select></td>
+          <td><span class="ev-status ${e.status}">${e.status === 'closed' ? 'ปิดแล้ว' : 'เปิดอยู่'}</span></td>
+          <td>${e.companies}</td><td>${e.people}</td>
+          <td style="text-align:right"><button class="btn btn-ghost" type="button" data-open="${escapeHtml(e.id)}">เข้าไปดู</button></td>
+        </tr>`).join('');
+        $('allEvents').innerHTML = rows || '<tr><td colspan="6" class="muted">ยังไม่มีรอบงาน</td></tr>';
+      }
+      async function loadAllEvents() {
+        try {
+          const r = await api.post('allEvents', { token: s.token });
+          evAll.districts = r.districts;
+          evAll.events = r.events;
+          renderAllEvents();
+        } catch (err) { toast(err.message, 'error'); }
+      }
+      $('allEvents').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-open]');
+        if (!b) return;
+        const ev = evAll.events.find((x) => x.id === b.dataset.open);
+        if (ev) { App.ev.set(ev); location.href = 'checkin.html'; }
+      });
+      $('allEvents').addEventListener('change', async (e) => {
+        const sel = e.target.closest('[data-move]');
+        if (!sel) return;
+        const ev = evAll.events.find((x) => x.id === sel.dataset.move);
+        const name = (evAll.districts.find((d) => d.id === sel.value) || {}).name || sel.value;
+        if (!ev || !confirm(`ย้ายรอบวันที่ ${App.fmtDate(ev.date)} ไปเป็นของ "${name}" ?\nข้อมูลของรอบนี้ทั้งหมดจะย้ายไปด้วย`)) { sel.value = ev ? ev.d : sel.value; return; }
+        sel.disabled = true;
+        try {
+          const r = await App.postRetry('moveEvent', { token: s.token, e: ev.id, d: sel.value });
+          const cur = App.ev.get();
+          if (cur && cur.id === ev.id) App.ev.set(Object.assign({}, cur, r.event));
+          toast('ย้ายรอบไป ' + name + ' แล้ว', 'ok');
+          await loadAllEvents();
+        } catch (err) {
+          toast(err.message, 'error');
+          sel.value = ev.d;
+          sel.disabled = false;
+        }
+      });
+
       renderEvent();
       if (central) {
+        loadAllEvents();
         call('users', {}).then((ok) => { if (ok) loadCode(); });
       } else {
         $('usersSection').hidden = true;
