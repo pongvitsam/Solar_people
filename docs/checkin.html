@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=19">
+  <link rel="stylesheet" href="styles.css?v=20">
 </head>
 <body>
   <header class="topbar">
@@ -191,7 +191,7 @@
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <script src="js/config.js?v=14"></script>
-  <script src="js/common.js?v=16"></script>
+  <script src="js/common.js?v=17"></script>
   <script src="js/export.js?v=15"></script>
   <script>
     (function () {
@@ -550,6 +550,7 @@
       }
       // ย้ายรายชื่อไปรอบวันอื่นในเขตเดียวกัน (ลงทะเบียนข้ามวัน): ทั้งบริษัท หรือเฉพาะผู้เข้างานคนเดียว
       const mv = { company: null, person: null };
+      const dpMove = App.datePicker($('moveDate'));
       function openMove(c, person) {
         if (!c || !c.id) return;
         mv.company = c;
@@ -558,7 +559,7 @@
         $('moveWhat').textContent = person
           ? 'ย้ายเฉพาะผู้เข้างานคนนี้ไปรอบวันที่เลือก'
           : 'ย้ายการเช็คอินและผู้เข้างานรายคนทั้งหมดของบริษัทนี้ไปรอบวันที่เลือก';
-        $('moveDate').value = App.ev.get().date;
+        dpMove.set(App.ev.get().date);
         $('moveError').textContent = '';
         $('moveDialog').showModal();
       }

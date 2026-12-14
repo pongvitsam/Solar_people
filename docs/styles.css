@@ -414,4 +414,20 @@ body { padding-bottom: env(safe-area-inset-bottom); }
 .dist-picker label { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; color: var(--text); cursor: pointer; }
 .dist-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .dist-tags .role { white-space: nowrap; }
+/* ===== ปฏิทินเลือกวันที่ (พ.ศ.) ===== */
+.dp-btn { width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; min-height: 44px; }
+.dp-btn:hover:not(:disabled) { border-color: var(--brand); }
+.dp-btn:disabled { opacity: .6; cursor: not-allowed; }
+.dp-pop { margin-top: 6px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); width: 100%; max-width: 330px; }
+.dp-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 8px; }
+.dp-head b { flex: 1; text-align: center; font-size: .98rem; }
+.dp-head button, .dp-foot button { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 8px; min-width: 34px; height: 34px; cursor: pointer; font: inherit; }
+.dp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.dp-dow { font-size: .78rem; color: var(--muted); padding: 4px 0; }
+.dp-day { border: 0; background: transparent; color: var(--text); border-radius: 8px; height: 36px; cursor: pointer; font: inherit; }
+.dp-day:hover { background: var(--surface-2); }
+.dp-day.today { outline: 2px solid var(--accent); }
+.dp-day.sel { background: var(--brand); color: var(--brand-ink); font-weight: 600; }
+.dp-foot { margin-top: 8px; text-align: right; }
+.dp-foot button { padding: 0 14px; }
 @media print { .event-bar { display: none !important; } }

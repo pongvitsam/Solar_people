@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=19">
+  <link rel="stylesheet" href="styles.css?v=20">
 </head>
 <body>
   <header class="topbar">
@@ -62,12 +62,13 @@
 
   <script>window.APP_NO_EVENT_BAR = true; window.APP_NO_EVENT_REDIRECT = true;</script>
   <script src="js/config.js?v=14"></script>
-  <script src="js/common.js?v=16"></script>
+  <script src="js/common.js?v=17"></script>
   <script>
     (function () {
       const { api, session, escapeHtml, toast, fmtDate, todayYmd } = window.App;
       const $ = (id) => document.getElementById(id);
       const s = session.get();
+      const dpNew = App.datePicker($('newDate'));
       const state = { districts: [], events: [], today: todayYmd(), district: '' };
 
       function fail(msg, toLogin) {
@@ -110,8 +111,8 @@
         sel.value = state.district;
         sel.disabled = state.districts.length === 1;
         renderEvents();
-        $('newDate').value = state.today;
-        $('newDate').disabled = !isAdmin; // เจ้าหน้าที่เปิดรอบได้เฉพาะวันนี้
+        dpNew.set(state.today);
+        dpNew.disable(!isAdmin); // เจ้าหน้าที่เปิดรอบได้เฉพาะวันนี้
         $('newHint').textContent = isAdmin
           ? 'ผู้ดูแลระบบเลือกวันที่ล่วงหน้าหรือย้อนหลังได้ — รอบงานของแต่ละวันแยกข้อมูลจากกัน'
           : 'เจ้าหน้าที่เปิดรอบงานได้เฉพาะวันนี้ หากต้องการวันอื่นให้ผู้ดูแลระบบเปิดให้';

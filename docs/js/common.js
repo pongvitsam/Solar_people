@@ -352,8 +352,91 @@
     return ev;
   }
 
+  /* ---------- ปฏิทินเลือกวันที่ (ภาษาไทย / พ.ศ.) ----------
+   * แทน <input type="date"> ของเบราว์เซอร์ที่แสดงเป็น ค.ศ. — ค่าจริงยังเก็บเป็น yyyy-MM-dd ใน input (เปลี่ยนเป็น hidden)
+   */
+  const TH_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+  const TH_DOW = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+  const TH_DOW_FULL = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
+  const pad2 = (n) => ('0' + n).slice(-2);
+
+  /** '2026-12-15' → 'จันทร์ 15 ธันวาคม พ.ศ. 2569' */
+  function fmtDateLong(ymd) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+    if (!m) return '';
+    const dow = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay();
+    return `${TH_DOW_FULL[dow]} ${+m[3]} ${TH_MONTHS[+m[2] - 1]} พ.ศ. ${+m[1] + 543}`;
+  }
+
+  function datePicker(input) {
+    input.type = 'hidden';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'dp-btn';
+    const pop = document.createElement('div');
+    pop.className = 'dp-pop';
+    pop.hidden = true;
+    input.insertAdjacentElement('afterend', btn);
+    btn.insertAdjacentElement('afterend', pop);
+    const today = todayYmd();
+    let view = null; // { y, m } m = 0-11
+
+    function label() {
+      btn.textContent = input.value ? '📅 ' + fmtDateLong(input.value) : '📅 เลือกวันที่';
+    }
+    function render() {
+      const first = new Date(Date.UTC(view.y, view.m, 1)).getUTCDay();
+      const days = new Date(Date.UTC(view.y, view.m + 1, 0)).getUTCDate();
+      let cells = TH_DOW.map((d) => `<span class="dp-dow">${d}</span>`).join('');
+      for (let i = 0; i < first; i++) cells += '<span></span>';
+      for (let d = 1; d <= days; d++) {
+        const ymd = `${view.y}-${pad2(view.m + 1)}-${pad2(d)}`;
+        cells += `<button type="button" class="dp-day${ymd === input.value ? ' sel' : ''}${ymd === today ? ' today' : ''}" data-d="${ymd}">${d}</button>`;
+      }
+      pop.innerHTML = `<div class="dp-head">
+          <button type="button" data-nav="-12" aria-label="ปีก่อน">«</button>
+          <button type="button" data-nav="-1" aria-label="เดือนก่อน">‹</button>
+          <b>${TH_MONTHS[view.m]} ${view.y + 543}</b>
+          <button type="button" data-nav="1" aria-label="เดือนถัดไป">›</button>
+          <button type="button" data-nav="12" aria-label="ปีถัดไป">»</button>
+        </div>
+        <div class="dp-grid">${cells}</div>
+        <div class="dp-foot"><button type="button" data-today="1">วันนี้</button></div>`;
+    }
+    function open() {
+      const base = /^\d{4}-\d{2}-\d{2}$/.test(input.value) ? input.value : today;
+      view = { y: +base.slice(0, 4), m: +base.slice(5, 7) - 1 };
+      render();
+      pop.hidden = false;
+    }
+    function choose(ymd) {
+      input.value = ymd;
+      label();
+      pop.hidden = true;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    btn.addEventListener('click', () => { if (pop.hidden) open(); else pop.hidden = true; });
+    pop.addEventListener('click', (e) => {
+      const nav = e.target.closest('[data-nav]');
+      const day = e.target.closest('[data-d]');
+      if (nav) {
+        const t = view.y * 12 + view.m + Number(nav.dataset.nav);
+        view = { y: Math.floor(t / 12), m: t % 12 };
+        render();
+      } else if (day) choose(day.dataset.d);
+      else if (e.target.closest('[data-today]')) choose(today);
+    });
+    document.addEventListener('click', (e) => { if (!pop.hidden && !pop.contains(e.target) && e.target !== btn) pop.hidden = true; });
+    label();
+    return {
+      set(v) { input.value = v || ''; label(); },
+      get() { return input.value; },
+      disable(b) { btn.disabled = !!b; if (b) pop.hidden = true; },
+    };
+  }
+
   window.App = {
     cfg, api, session, list, summarize, validate, postRetry, ApiError, escapeHtml, matches, fmtTime, fmtClock, toast, poll,
-    ev: eventStore, requireEvent, renderEventBar, fmtDate, todayYmd, eventLabel,
+    ev: eventStore, requireEvent, renderEventBar, datePicker, fmtDateLong, fmtDate, todayYmd, eventLabel,
   };
 })();
