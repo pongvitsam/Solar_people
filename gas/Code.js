@@ -511,6 +511,7 @@ const ROUTES = {
   updateUser: (p) => updateUser_(p),
   deleteUser: (p) => deleteUser_(p),
   setPassword: (p) => setPassword_(p),
+  changePassword: (p) => changePassword_(p),
 };
 
 function handle_(p) {
@@ -1801,7 +1802,7 @@ function login_(p) {
     throw new AppError('LOGIN_FAILED', 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง หรือบัญชีถูกปิดการใช้งาน');
   }
   const token = Utilities.getUuid();
-  CacheService.getScriptCache().put('s_' + token, JSON.stringify({ u: user.username, g: SESSION_GEN }), SESSION_TTL_SEC);
+  CacheService.getScriptCache().put('s_' + token, JSON.stringify({ u: user.username, g: SESSION_GEN, t: Date.now() }), SESSION_TTL_SEC);
   return { token, user };
 }
 
@@ -1818,6 +1819,12 @@ function auth_(token, needAdmin) {
   if (!user || !user.active) {
     CacheService.getScriptCache().remove('s_' + token);
     throw new AppError('SESSION_EXPIRED', 'บัญชีนี้ถูกปิดการใช้งาน');
+  }
+  // เปลี่ยน/รีเซตรหัสผ่านแล้ว: เซสชันที่ล็อกอินก่อนหน้านั้นใช้ต่อไม่ได้
+  const pwt = Number(CacheService.getScriptCache().get(pwChangedKey_(user.username)) || 0);
+  if (pwt && !(Number(sess.t) > pwt)) {
+    CacheService.getScriptCache().remove('s_' + token);
+    throw new AppError('SESSION_EXPIRED', 'รหัสผ่านถูกเปลี่ยน กรุณาเข้าสู่ระบบใหม่');
   }
   if (needAdmin && user.role !== 'admin') throw new AppError('FORBIDDEN', 'ต้องเป็นผู้ดูแลระบบ');
   // 'central' = แอดมินกลาง (admin ที่ได้สิทธิ์ทุกเขต): จัดการผู้ใช้และการตั้งค่าที่ข้ามเขต
@@ -1850,6 +1857,38 @@ function checkAssignable_(me, districts) {
   }
 }
 
+const pwChangedKey_ = (username) => 'pwt_' + String(username).trim().toLowerCase();
+const markPwChanged_ = (username, ts) => CacheService.getScriptCache().put(pwChangedKey_(username), String(ts), SESSION_TTL_SEC);
+
+/** ผู้ใช้เปลี่ยนรหัสผ่านของตัวเอง (ต้องใส่รหัสเดิม) — เซสชันอื่นของบัญชีนี้ถูกเลิก คืน token ใหม่ให้เครื่องที่เปลี่ยน */
+function changePassword_(p) {
+  const me = auth_(p.token, false);
+  const oldPw = String(p.oldPassword || '');
+  const pw = validPassword_(p.newPassword);
+  if (pw === oldPw) throw new AppError('BAD_INPUT', 'รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสเดิม');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw new AppError('BUSY', 'ระบบไม่ว่าง กรุณาลองอีกครั้ง');
+  let token;
+  try {
+    const { sh, values } = readUsers_();
+    const i = findUser_(values, me.username);
+    if (i < 0) throw new AppError('NOT_FOUND', 'ไม่พบผู้ใช้');
+    if (!checkPassword_(oldPw, String(values[i][U.PASS] || ''))) {
+      throw new AppError('WRONG_PASSWORD', 'รหัสผ่านเดิมไม่ถูกต้อง');
+    }
+    sh.getRange(i + 2, U.PASS + 1).setNumberFormat('@').setValue(pw);
+    invalidateUsers_();
+    const now = Date.now();
+    markPwChanged_(me.username, now);
+    token = Utilities.getUuid();
+    CacheService.getScriptCache().remove('s_' + p.token);
+    CacheService.getScriptCache().put('s_' + token, JSON.stringify({ u: me.username, g: SESSION_GEN, t: now + 1 }), SESSION_TTL_SEC);
+  } finally {
+    lock.releaseLock();
+  }
+  return { token };
+}
+
 /** แอดมินตั้ง/รีเซ็ตรหัสผ่านของผู้ใช้ */
 function setPassword_(p) {
   const me = auth_(p.token, true);
@@ -1863,6 +1902,8 @@ function setPassword_(p) {
     if (!canManageUser_(me, toUser_(values[i]))) throw new AppError('FORBIDDEN', 'ไม่มีสิทธิ์จัดการผู้ใช้นี้');
     sh.getRange(i + 2, U.PASS + 1).setNumberFormat('@').setValue(pw);
     invalidateUsers_();
+    // บังคับให้เจ้าของบัญชีล็อกอินใหม่ด้วยรหัสใหม่ (ถ้าแอดมินตั้งรหัสให้ตัวเอง เครื่องนี้ต้องล็อกอินใหม่ด้วย)
+    markPwChanged_(toUser_(values[i]).username, Date.now());
   } finally {
     lock.releaseLock();
   }

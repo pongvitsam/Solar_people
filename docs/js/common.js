@@ -360,6 +360,68 @@
     if (logout) wrap.insertBefore(a, logout); else wrap.appendChild(a);
   });
 
+  // ปุ่ม "เปลี่ยนรหัสผ่าน" บนเมนู (ทุกหน้าที่มีปุ่มออกจากระบบ): ผู้ใช้เปลี่ยนรหัสของตัวเองได้ ต้องใส่รหัสเดิม
+  document.addEventListener('DOMContentLoaded', () => {
+    const logout = document.querySelector('.topbar #logout, .topbar [data-global-logout]');
+    if (!logout || document.getElementById('pwDialog')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'link';
+    btn.id = 'pwOpen';
+    btn.textContent = 'เปลี่ยนรหัสผ่าน';
+    logout.parentNode.insertBefore(btn, logout);
+    const sync = () => { btn.hidden = logout.hidden; };
+    sync();
+    new MutationObserver(sync).observe(logout, { attributes: true, attributeFilter: ['hidden'] });
+
+    const dlg = document.createElement('dialog');
+    dlg.id = 'pwDialog';
+    dlg.innerHTML = `<form method="dialog" id="pwForm">
+        <h3>เปลี่ยนรหัสผ่าน</h3>
+        <p class="muted" style="margin:0 0 14px;font-size:.9rem">เปลี่ยนแล้วเครื่องอื่นที่ล็อกอินด้วยบัญชีนี้จะถูกออกจากระบบ</p>
+        <div class="field"><label for="pwOld">รหัสผ่านเดิม</label><input id="pwOld" type="password" autocomplete="current-password" required></div>
+        <div class="field"><label for="pwNew">รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)</label><input id="pwNew" type="password" autocomplete="new-password" required></div>
+        <div class="field"><label for="pwNew2">ยืนยันรหัสผ่านใหม่</label><input id="pwNew2" type="password" autocomplete="new-password" required></div>
+        <p class="error-text" id="pwError" role="alert"></p>
+        <div class="actions">
+          <button class="btn btn-ghost" type="button" id="pwCancel">ยกเลิก</button>
+          <button class="btn btn-primary" type="submit" id="pwOk">บันทึก</button>
+        </div>
+      </form>`;
+    document.body.appendChild(dlg);
+    const $q = (id) => document.getElementById(id);
+    btn.addEventListener('click', () => {
+      $q('pwForm').reset();
+      $q('pwError').textContent = '';
+      dlg.showModal();
+      $q('pwOld').focus();
+    });
+    $q('pwCancel').addEventListener('click', () => dlg.close());
+    $q('pwForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const s = session.get();
+      if (!s || !s.token) { dlg.close(); location.href = 'checkin.html'; return; }
+      const oldPassword = $q('pwOld').value, newPassword = $q('pwNew').value;
+      if (newPassword.length < 6) { $q('pwError').textContent = 'รหัสผ่านใหม่ต้องยาวอย่างน้อย 6 ตัวอักษร'; return; }
+      if (newPassword !== $q('pwNew2').value) { $q('pwError').textContent = 'รหัสผ่านใหม่และช่องยืนยันไม่ตรงกัน'; return; }
+      if (newPassword === oldPassword) { $q('pwError').textContent = 'รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสเดิม'; return; }
+      const ok = $q('pwOk');
+      ok.disabled = true;
+      $q('pwError').textContent = '';
+      try {
+        const r = await api.post('changePassword', { token: s.token, oldPassword, newPassword });
+        session.set(Object.assign({}, s, { token: r.token })); // เครื่องนี้ใช้ token ใหม่ต่อได้เลย
+        dlg.close();
+        toast('เปลี่ยนรหัสผ่านแล้ว', 'ok');
+      } catch (err) {
+        if (err.code === 'SESSION_EXPIRED') { session.clear(); eventStore.clear(); dlg.close(); location.href = 'checkin.html'; return; }
+        $q('pwError').textContent = err.message;
+      } finally {
+        ok.disabled = false;
+      }
+    });
+  });
+
   /** หน้าของเจ้าหน้าที่: ต้องมีรอบงานที่เลือกไว้ ไม่มี → ไปหน้าเลือกเขต/วันที่ (คืน null) */
   function requireEvent() {
     const ev = eventStore.get();
