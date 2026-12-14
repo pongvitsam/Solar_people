@@ -345,6 +345,21 @@
     btn.addEventListener('click', () => { session.clear(); eventStore.clear(); location.href = 'checkin.html'; });
   });
 
+  // ลิงก์ "ผู้ดูแลระบบ" บนเมนู: เดิมมีแค่หน้าเช็คอิน ทำให้หน้าอื่นไม่เห็น — เพิ่มให้ทุกหน้าที่มีเมนูเมื่อผู้ใช้เป็นแอดมิน
+  document.addEventListener('DOMContentLoaded', () => {
+    const wrap = document.querySelector('.topbar .wrap');
+    const s = session.get();
+    if (!wrap || !s || !s.token || !s.user || s.user.role !== 'admin') return;
+    if (wrap.querySelector('a[href="admin.html"]')) return; // หน้าเช็คอินมีลิงก์ของตัวเอง
+    if (!eventStore.get()) return; // หน้าผู้ดูแลต้องมีรอบงานที่เลือกไว้
+    const a = document.createElement('a');
+    a.className = 'link';
+    a.href = 'admin.html';
+    a.textContent = 'ผู้ดูแลระบบ';
+    const logout = wrap.querySelector('[data-global-logout]');
+    if (logout) wrap.insertBefore(a, logout); else wrap.appendChild(a);
+  });
+
   /** หน้าของเจ้าหน้าที่: ต้องมีรอบงานที่เลือกไว้ ไม่มี → ไปหน้าเลือกเขต/วันที่ (คืน null) */
   function requireEvent() {
     const ev = eventStore.get();
