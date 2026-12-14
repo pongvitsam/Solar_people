@@ -705,29 +705,69 @@ function allEvents_(p) {
   return { districts: readDistricts_(), events, today: today_() };
 }
 
-/** ลบรอบงานที่ว่างจริง (ไม่มีบริษัทเช็คอินและไม่มีผู้ลงทะเบียน) — แอดมินส่วนกลางเท่านั้น รอบที่มีข้อมูลลบไม่ได้ */
+/**
+ * ลบรอบงาน (แอดมินของเขตนั้น/แอดมินกลาง) เช่นรอบที่สร้างไว้ทดสอบ
+ * - รอบว่าง: ลบได้ทันที · รอบที่มีข้อมูล: ต้องส่ง confirm = DELETE และระบบสำรองข้อมูลของรอบเป็นแท็บใหม่ใน Sheet ก่อนลบ
+ * - ประวัติในแท็บ Log ไม่ถูกลบ
+ */
 function deleteEvent_(p) {
-  const user = auth_(p.token, 'central');
-  const ev = findEvent_(p.e);
+  const { user, ev } = eventAuth_(p, true);
+  const eid = ev.id;
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new AppError('BUSY', 'ระบบไม่ว่าง กรุณาลองอีกครั้ง');
+  const ts = Utilities.formatDate(new Date(), TZ, 'yyyyMMdd_HHmmss');
+  const backups = [];
+  let people = 0, companies = 0;
+  const phoneKeys = [];
   try {
-    const hasRows = (sh, col) => !!sh && sh.getLastRow() >= 2
-      && sh.getRange(2, col + 1, sh.getLastRow() - 1, 1).getValues().some((r) => String(r[0]).trim() === ev.id);
-    if (hasRows(sheet_(SHEET.CHECKINS), K.EID) || hasRows(ss_().getSheetByName(SHEET.REG), R.EID)) {
-      throw new AppError('NOT_EMPTY', 'รอบนี้มีข้อมูลการลงทะเบียน ลบไม่ได้');
+    const reg = ss_().getSheetByName(SHEET.REG);
+    const ck = sheet_(SHEET.CHECKINS);
+    const rows = (sh, w) => (sh && sh.getLastRow() >= 2 ? sh.getRange(2, 1, sh.getLastRow() - 1, w).getValues() : []);
+    const regVals = rows(reg, REG_HEADERS.length);
+    const ckVals = rows(ck, CHECKIN_HEADERS.length);
+    const regMine = regVals.filter((r) => String(r[R.EID]).trim() === eid);
+    const ckMine = ckVals.filter((r) => String(r[K.EID]).trim() === eid);
+    if ((regMine.length || ckMine.length) && String(p.confirm || '') !== 'DELETE') {
+      throw new AppError('NOT_EMPTY', 'รอบนี้มีข้อมูลการลงทะเบียน ต้องพิมพ์ DELETE เพื่อยืนยันการลบ');
+    }
+    if (regMine.length) backups.push(backupRows_(`สำรอง_ผู้เข้างาน_${eid}_${ts}`, REG_HEADERS, regMine, [0]));
+    if (ckMine.length) backups.push(backupRows_(`สำรอง_บริษัท_${eid}_${ts}`, CHECKIN_HEADERS, ckMine, [4]));
+    if (regMine.length) {
+      const keep = regVals.filter((r) => String(r[R.EID]).trim() !== eid);
+      regMine.forEach((r) => { phoneKeys.push(phoneKey_(eid, r[R.PHONE])); });
+      people = regMine.length;
+      reg.getRange(2, 1, regVals.length, REG_HEADERS.length).clearContent();
+      if (keep.length) {
+        keep.forEach((r) => { r[R.PHONE] = normPhone_(r[R.PHONE]); });
+        const range = reg.getRange(2, 1, keep.length, REG_HEADERS.length);
+        range.setNumberFormats(keep.map(() => REG_FORMATS));
+        range.setValues(keep);
+      }
+    }
+    if (ckMine.length) {
+      const keep = ckVals.filter((r) => String(r[K.EID]).trim() !== eid);
+      companies = ckMine.length;
+      ck.getRange(2, 1, ckVals.length, CHECKIN_HEADERS.length).clearContent();
+      if (keep.length) {
+        const range = ck.getRange(2, 1, keep.length, CHECKIN_HEADERS.length);
+        range.setNumberFormats(keep.map(() => ['@', '@', '@', '0', 'dd/MM/yyyy HH:mm:ss', '@']));
+        range.setValues(keep);
+      }
     }
     const evSh = sheet_(SHEET.EVENTS);
-    const i = readEventsRaw_(evSh).findIndex((e) => e.id === ev.id);
-    if (i < 0) throw new AppError('NO_EVENT', 'ไม่พบรอบงานนี้');
-    evSh.deleteRow(i + 2);
+    const i = readEventsRaw_(evSh).findIndex((x) => x.id === eid);
+    if (i >= 0) evSh.deleteRow(i + 2);
     SpreadsheetApp.flush();
   } finally {
     lock.releaseLock();
   }
+  const cache = CacheService.getScriptCache();
+  for (let i = 0; i < phoneKeys.length; i += 100) cache.removeAll(phoneKeys.slice(i, i + 100));
   invalidateEvents_();
-  log_('EVENT_DELETE', { id: ev.id, name: `ลบรอบว่าง ${districtName_(ev.d)} ${ev.date}` }, 0, user, ev.id);
-  return { deleted: ev.id };
+  dropListCache_(eid);
+  if (people) syncOfflistSheet_();
+  log_('EVENT_DELETE', { id: eid, name: `ลบรอบ ${districtName_(ev.d)} ${ev.date} (ผู้เข้างาน ${people} คน, บริษัท ${companies})` }, people, user, eid);
+  return { deleted: eid, people, companies, backups };
 }
 
 /** แก้ EventID ของแถวในคอลัมน์ที่ระบุ (เช่นย้ายรอบไปเขตอื่น) */

@@ -43,6 +43,7 @@
         <span class="ev-status" id="evStatus"></span>
         <button class="btn btn-ghost" type="button" id="evToggle"></button>
         <a class="btn btn-ghost" href="select.html">เปลี่ยนเขต / วันที่</a>
+        <button class="btn btn-danger" type="button" id="evDelete">🗑 ลบรอบนี้</button>
       </section>
 
       <div class="section-title">
@@ -373,6 +374,28 @@
         }
       });
 
+      $('evDelete').addEventListener('click', async () => {
+        const ev = App.ev.get();
+        let info = { dn: ev.dn || ev.d, date: ev.date, id: ev.id, companies: 0, people: 0 };
+        try {
+          const l = await App.api.post('list', { token: s.token });
+          info.companies = l.d ? l.d.s.arrived : 0;
+          info.people = l.d ? l.d.s.allPeople : 0;
+        } catch (err) { /* ใช้ค่าเริ่มต้น แล้วให้เซิร์ฟเวอร์ตรวจ */ }
+        const word = await askDelete(info);
+        if (word === null) return;
+        $('evDelete').disabled = true;
+        try {
+          const r = await App.postRetry('deleteEvent', { token: s.token, e: ev.id, confirm: word });
+          if (r.backups && r.backups.length) alert('สำรองข้อมูลของรอบที่ลบไว้ในแท็บ:\n' + r.backups.join('\n'));
+          App.ev.clear();
+          location.href = 'select.html';
+        } catch (err) {
+          if (err.code === 'NOT_EMPTY') toast('รอบนี้มีข้อมูล ต้องพิมพ์ DELETE เพื่อยืนยัน', 'error'); else toast(err.message, 'error');
+          $('evDelete').disabled = false;
+        }
+      });
+
       /* ---------- แก้เขตของผู้ใช้ ---------- */
       function openDistrictDialog(username, current) {
         $('dgUser').textContent = username;
@@ -399,9 +422,19 @@
           <td><select data-move="${escapeHtml(e.id)}" aria-label="เขตของรอบนี้">${evAll.districts.map((d) => `<option value="${escapeHtml(d.id)}" ${d.id === e.d ? 'selected' : ''}>${escapeHtml(d.name)}</option>`).join('')}</select></td>
           <td><span class="ev-status ${e.status}">${e.status === 'closed' ? 'ปิดแล้ว' : 'เปิดอยู่'}</span></td>
           <td>${e.companies}</td><td>${e.people}</td>
-          <td style="text-align:right"><button class="btn btn-ghost" type="button" data-open="${escapeHtml(e.id)}">เข้าไปดู</button>${e.companies === 0 && e.people === 0 ? ` <button class="btn btn-ghost" type="button" data-del="${escapeHtml(e.id)}" title="ลบรอบที่ไม่มีข้อมูล">🗑 ลบรอบว่าง</button>` : ''}</td>
+          <td style="text-align:right"><button class="btn btn-ghost" type="button" data-open="${escapeHtml(e.id)}">เข้าไปดู</button><button class="btn btn-ghost" type="button" data-del="${escapeHtml(e.id)}" title="ลบรอบนี้">🗑 ลบรอบ</button></td>
         </tr>`).join('');
         $('allEvents').innerHTML = rows || '<tr><td colspan="6" class="muted">ยังไม่มีรอบงาน</td></tr>';
+      }
+      // รอบว่างลบได้ทันที · รอบที่มีข้อมูลต้องพิมพ์ DELETE (ระบบสำรองข้อมูลไว้ใน Sheet ก่อนลบ)
+      async function askDelete(ev) {
+        const label = `${ev.dn} · ${App.fmtDate(ev.date)}`;
+        const has = (ev.companies || ev.people);
+        if (!has) return confirm(`ลบรอบ ${label} ?`) ? '' : null;
+        if (!confirm(`ลบรอบ ${label} ?\n\nมีข้อมูล ${ev.companies} บริษัท / ${ev.people} คน ซึ่งจะถูกลบทั้งหมด (สำรองไว้เป็นแท็บใหม่ใน Google Sheet)`)) return null;
+        const w = prompt('พิมพ์ DELETE (ตัวพิมพ์ใหญ่) เพื่อยืนยันการลบ');
+        if (w !== 'DELETE') { if (w !== null) toast('ยกเลิกการลบ: พิมพ์ยืนยันไม่ตรง', 'error'); return null; }
+        return w;
       }
       async function loadAllEvents() {
         try {
@@ -415,10 +448,13 @@
         const d = e.target.closest('[data-del]');
         if (d) {
           const ev = evAll.events.find((x) => x.id === d.dataset.del);
-          if (!ev || !confirm(`ลบรอบวันที่ ${App.fmtDate(ev.date)} (${ev.dn}) ซึ่งไม่มีข้อมูลการลงทะเบียน?`)) return;
+          if (!ev) return;
+          const word = await askDelete(ev);
+          if (word === null) return;
           d.disabled = true;
           try {
-            await App.postRetry('deleteEvent', { token: s.token, e: ev.id });
+            const r = await App.postRetry('deleteEvent', { token: s.token, e: ev.id, confirm: word });
+            if (r.backups && r.backups.length) alert('สำรองข้อมูลของรอบที่ลบไว้ในแท็บ:\n' + r.backups.join('\n'));
             const cur = App.ev.get();
             if (cur && cur.id === ev.id) App.ev.clear();
             toast('ลบรอบแล้ว', 'ok');
