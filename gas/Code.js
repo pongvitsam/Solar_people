@@ -1827,9 +1827,32 @@ function auth_(token, needAdmin) {
   return user;
 }
 
+const isCentral_ = (u) => u.districts.indexOf('ALL') >= 0;
+
+/**
+ * แอดมินกลางจัดการได้ทุกคน · แอดมินเขตจัดการได้เฉพาะ "เจ้าหน้าที่" ที่เขตทั้งหมดของคนนั้นอยู่ในเขตของแอดมิน
+ * (ไม่รวมแอดมิน, คนที่มีสิทธิ์ทุกเขต, หรือคนที่ยังไม่กำหนดเขต)
+ */
+function canManageUser_(me, target) {
+  if (isCentral_(me)) return true;
+  return target.role === 'staff'
+    && target.districts.length > 0
+    && target.districts.indexOf('ALL') < 0
+    && target.districts.every((d) => me.districts.indexOf(d) >= 0);
+}
+
+/** เขตที่กำหนดให้ผู้ใช้ใหม่/ที่แก้ไข: แอดมินเขตกำหนดได้เฉพาะเขตของตัวเอง (และห้าม "ทุกเขต") */
+function checkAssignable_(me, districts) {
+  if (isCentral_(me)) return;
+  const list = parseDistricts_(districts);
+  if (list.indexOf('ALL') >= 0 || list.some((d) => me.districts.indexOf(d) < 0)) {
+    throw new AppError('FORBIDDEN', 'กำหนดได้เฉพาะเขตที่คุณดูแล');
+  }
+}
+
 /** แอดมินตั้ง/รีเซ็ตรหัสผ่านของผู้ใช้ */
 function setPassword_(p) {
-  auth_(p.token, 'central');
+  const me = auth_(p.token, true);
   const pw = validPassword_(p.password);
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) throw new AppError('BUSY', 'ระบบไม่ว่าง กรุณาลองอีกครั้ง');
@@ -1837,6 +1860,7 @@ function setPassword_(p) {
     const { sh, values } = readUsers_();
     const i = findUser_(values, p.username);
     if (i < 0) throw new AppError('NOT_FOUND', 'ไม่พบผู้ใช้');
+    if (!canManageUser_(me, toUser_(values[i]))) throw new AppError('FORBIDDEN', 'ไม่มีสิทธิ์จัดการผู้ใช้นี้');
     sh.getRange(i + 2, U.PASS + 1).setNumberFormat('@').setValue(pw);
     invalidateUsers_();
   } finally {
@@ -1846,25 +1870,29 @@ function setPassword_(p) {
 }
 
 function listUsers_(p) {
-  auth_(p.token, 'central');
+  const me = auth_(p.token, true);
   const { values } = readUsers_();
   return {
-    users: values.map((r) => Object.assign(toUser_(r), { hasPassword: !!String(r[U.PASS] || '') })).filter((u) => u.username),
-    districts: readDistricts_(),
+    users: values
+      .map((r) => Object.assign(toUser_(r), { hasPassword: !!String(r[U.PASS] || '') }))
+      .filter((u) => u.username && canManageUser_(me, u)),
+    districts: isCentral_(me) ? readDistricts_() : readDistricts_().filter((d) => me.districts.indexOf(d.id) >= 0),
+    central: isCentral_(me),
     sheetUrl: ss_().getUrl(),
   };
 }
 
 function addUser_(p) {
-  auth_(p.token, 'central');
+  const me = auth_(p.token, true);
   const username = String(p.username || '').trim();
   const name = String(p.name || '').trim() || username;
-  const role = p.role === 'admin' ? 'admin' : 'staff';
+  const role = p.role === 'admin' && isCentral_(me) ? 'admin' : 'staff'; // แอดมินเขตสร้างได้เฉพาะเจ้าหน้าที่
   if (!USERNAME_RE.test(username)) {
     throw new AppError('BAD_INPUT', 'Username ใช้ได้เฉพาะ a-z, 0-9, . _ - ความยาว 2–30 ตัว');
   }
   const pw = validPassword_(p.password);
   const districts = normDistricts_(p.districts);
+  checkAssignable_(me, districts);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -1883,14 +1911,18 @@ function addUser_(p) {
 }
 
 function updateUser_(p) {
-  const me = auth_(p.token, 'central');
+  const me = auth_(p.token, true);
+  const central = isCentral_(me);
   const newDistricts = p.districts === undefined ? null : normDistricts_(p.districts);
+  if (newDistricts !== null) checkAssignable_(me, newDistricts);
+  if (!central && (p.role === 'admin')) throw new AppError('FORBIDDEN', 'แอดมินเขตตั้งสิทธิ์เป็นผู้ดูแลระบบไม่ได้');
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     const { sh, values } = readUsers_();
     const i = findUser_(values, p.username);
     if (i < 0) throw new AppError('NOT_FOUND', 'ไม่พบผู้ใช้');
+    if (!canManageUser_(me, toUser_(values[i]))) throw new AppError('FORBIDDEN', 'ไม่มีสิทธิ์จัดการผู้ใช้นี้');
     const isSelf = toUser_(values[i]).username.toLowerCase() === me.username.toLowerCase();
     if (isSelf && (p.active === false || p.role === 'staff' || (newDistricts !== null && newDistricts !== 'ALL'))) {
       throw new AppError('FORBIDDEN', 'ไม่สามารถปิด ลดสิทธิ์ หรือจำกัดเขตของบัญชีตัวเองได้');
@@ -1907,13 +1939,14 @@ function updateUser_(p) {
 }
 
 function deleteUser_(p) {
-  const me = auth_(p.token, 'central');
+  const me = auth_(p.token, true);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     const { sh, values } = readUsers_();
     const i = findUser_(values, p.username);
     if (i < 0) throw new AppError('NOT_FOUND', 'ไม่พบผู้ใช้');
+    if (!canManageUser_(me, toUser_(values[i]))) throw new AppError('FORBIDDEN', 'ไม่มีสิทธิ์จัดการผู้ใช้นี้');
     if (toUser_(values[i]).username.toLowerCase() === me.username.toLowerCase()) {
       throw new AppError('FORBIDDEN', 'ไม่สามารถลบบัญชีของตัวเองได้');
     }

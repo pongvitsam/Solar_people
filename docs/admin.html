@@ -101,7 +101,7 @@
           <label for="nPass">รหัสผ่าน (อย่างน้อย 6 ตัว)</label>
           <input id="nPass" type="text" autocomplete="new-password" spellcheck="false" placeholder="ตั้งรหัสผ่าน">
         </div>
-        <div class="field">
+        <div class="field" id="nRoleField">
           <label for="nRole">สิทธิ์</label>
           <select id="nRole">
             <option value="staff">เจ้าหน้าที่</option>
@@ -169,13 +169,15 @@
       if (!App.requireEvent()) return;
       $('who').textContent = '👤 ' + s.user.name;
       const central = (s.user.districts || []).indexOf('ALL') >= 0; // ผู้ดูแลส่วนกลาง = สิทธิ์ทุกเขต
+      // แอดมินเขต: เพิ่ม/แก้/ลบได้เฉพาะ "เจ้าหน้าที่" ในเขตที่ตัวเองดูแล (ตรวจที่เซิร์ฟเวอร์ด้วย)
+      if (!central) $('nRoleField').hidden = true;
       let districts = [];
       const distName = (id) => { const d = districts.find((x) => x.id === id); return d ? d.name : id; };
 
       /* ---------- เลือกเขตของผู้ใช้ (checkbox) ---------- */
       function pickerHtml(selected) {
-        const all = selected.indexOf('ALL') >= 0;
-        return `<label><input type="checkbox" value="ALL" ${all ? 'checked' : ''}> <b>ทุกเขต</b></label>`
+        const all = central && selected.indexOf('ALL') >= 0;
+        return (central ? `<label><input type="checkbox" value="ALL" ${all ? 'checked' : ''}> <b>ทุกเขต</b></label>` : '')
           + districts.map((d) => `<label><input type="checkbox" value="${escapeHtml(d.id)}" ${!all && selected.indexOf(d.id) >= 0 ? 'checked' : ''} ${all ? 'disabled' : ''}> ${escapeHtml(d.name)}</label>`).join('');
       }
       function bindPicker(box) {
@@ -184,6 +186,8 @@
           box.querySelectorAll('input').forEach((i) => { if (i.value !== 'ALL') { i.disabled = e.target.checked; if (e.target.checked) i.checked = false; } });
         });
       }
+      // แอดมินเขตที่ดูแลเขตเดียว: ติ๊กเขตของตัวเองให้เลย
+      const defaultSel = () => (!central && districts.length === 1 ? [districts[0].id] : []);
       const pickedDistricts = (box) => Array.from(box.querySelectorAll('input:checked')).map((i) => i.value);
       bindPicker($('nDistricts'));
 
@@ -192,7 +196,7 @@
         $('notice').hidden = true;
         districts = d.districts || districts;
         if (!$('nDistricts').dataset.ready || $('nDistricts').dataset.n !== String(districts.length)) {
-          $('nDistricts').innerHTML = pickerHtml([]);
+          $('nDistricts').innerHTML = pickerHtml(defaultSel());
           $('nDistricts').dataset.ready = '1';
           $('nDistricts').dataset.n = String(districts.length);
         }
@@ -212,7 +216,7 @@
               <button class="btn btn-ghost" data-act="password" data-u="${un}">ตั้งรหัสผ่าน</button>
               ${self ? '' : `<button class="btn btn-ghost" data-act="districts" data-u="${un}" data-d="${escapeHtml(u.districts.join(','))}">แก้เขต</button>`}
               ${self ? '' : `
-                <button class="btn btn-ghost" data-act="role" data-u="${un}" data-v="${u.role === 'admin' ? 'staff' : 'admin'}">${u.role === 'admin' ? 'ลดเป็นเจ้าหน้าที่' : 'ตั้งเป็นแอดมิน'}</button>
+                ${central ? `<button class="btn btn-ghost" data-act="role" data-u="${un}" data-v="${u.role === 'admin' ? 'staff' : 'admin'}">${u.role === 'admin' ? 'ลดเป็นเจ้าหน้าที่' : 'ตั้งเป็นแอดมิน'}</button>` : ''}
                 <button class="btn btn-ghost" data-act="active" data-u="${un}" data-v="${u.active ? '0' : '1'}">${u.active ? 'ปิดใช้งาน' : 'เปิดใช้งาน'}</button>
                 <button class="btn btn-ghost" data-act="delete" data-u="${un}">ลบ</button>`}
             </td>
@@ -247,9 +251,9 @@
         if (btn) btn.disabled = true;
         const dsel = pickedDistricts($('nDistricts'));
         if (!dsel.length) { toast('กรุณาเลือกเขตอย่างน้อย 1 เขต หรือ "ทุกเขต"', 'error'); if (btn) btn.disabled = false; return; }
-        const ok = await call('addUser', { username, password, name: $('nName').value.trim(), role: $('nRole').value, districts: dsel }, `เพิ่มผู้ใช้ ${username} แล้ว`);
+        const ok = await call('addUser', { username, password, name: $('nName').value.trim(), role: central ? $('nRole').value : 'staff', districts: dsel }, `เพิ่มผู้ใช้ ${username} แล้ว`);
         if (btn) btn.disabled = false;
-        if (ok) { $('addForm').reset(); $('nDistricts').innerHTML = pickerHtml([]); $('nUser').focus(); }
+        if (ok) { $('addForm').reset(); $('nDistricts').innerHTML = pickerHtml(defaultSel()); $('nUser').focus(); }
       });
 
       $('rows').addEventListener('click', (e) => {
@@ -492,8 +496,8 @@
         loadAllEvents();
         call('users', {}).then((ok) => { if (ok) loadCode(); });
       } else {
-        $('usersSection').hidden = true;
         $('content').hidden = false;
+        call('users', {});
         loadCode();
       }
     })();
