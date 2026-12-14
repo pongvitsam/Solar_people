@@ -23,7 +23,14 @@
     } catch (e) {
       throw new ApiError('BAD_RESPONSE', 'เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง (ตรวจสอบการ Deploy Web App)');
     }
-    if (!j.ok) throw new ApiError(j.code, j.error || 'เกิดข้อผิดพลาด');
+    if (!j.ok) {
+      // รอบงานที่เลือกไว้ใช้ไม่ได้แล้ว (ถูกลบ / สิทธิ์เขตเปลี่ยน) → ล้างค่าที่จำไว้แล้วให้เลือกใหม่
+      if ((j.code === 'NO_EVENT' || j.code === 'FORBIDDEN_EVENT') && !window.APP_PUBLIC && !window.APP_NO_EVENT_REDIRECT && eventStore.get()) {
+        eventStore.clear();
+        setTimeout(() => { location.replace('select.html'); }, 1200);
+      }
+      throw new ApiError(j.code, j.error || 'เกิดข้อผิดพลาด');
+    }
     return j.data;
   }
 
@@ -45,12 +52,15 @@
     // ใช้ text/plain เพื่อไม่ให้เบราว์เซอร์ส่ง CORS preflight (Apps Script ไม่รองรับ OPTIONS)
     async post(action, payload = {}) {
       assertConfigured();
+      // ส่งรอบงานที่เลือกไว้ (e) ไปกับทุกคำสั่งโดยอัตโนมัติ (หน้าสาธารณะส่ง e จาก QR เอง)
+      const cur = window.APP_PUBLIC ? null : eventStore.get();
+      const body = Object.assign({ action }, cur && payload.e === undefined ? { e: cur.id } : {}, payload);
       let res;
       try {
         res = await fetch(cfg.API_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify(Object.assign({ action }, payload)),
+          body: JSON.stringify(body),
         });
       } catch (e) {
         throw new ApiError('NETWORK', 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจสอบอินเทอร์เน็ต');
@@ -74,6 +84,37 @@
       try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ }
     },
   };
+
+  /* ---------- รอบงาน (เขต + วันที่) ที่เลือกใช้อยู่ ----------
+   * เก็บในเครื่อง { id, d, dn, date, status } — เซิร์ฟเวอร์ตรวจสิทธิ์ซ้ำทุกคำสั่ง ค่านี้ใช้แค่จำว่าเลือกอะไรไว้
+   */
+  const EVENT_KEY = 'solar_people_event';
+  const eventStore = {
+    get() {
+      try { return JSON.parse(localStorage.getItem(EVENT_KEY) || 'null'); } catch (e) { return null; }
+    },
+    set(ev) {
+      try { localStorage.setItem(EVENT_KEY, JSON.stringify(ev)); } catch (e) { /* private mode */ }
+      if (window.App && window.App.list) window.App.list.current = null;
+    },
+    clear() {
+      try { localStorage.removeItem(EVENT_KEY); } catch (e) { /* ignore */ }
+      if (window.App && window.App.list) window.App.list.current = null;
+    },
+  };
+
+  const thaiDateFmt = new Intl.DateTimeFormat('th-TH', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  /** '2026-12-15' → '15 ธ.ค. 2569' */
+  function fmtDate(ymd) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+    return m ? thaiDateFmt.format(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))) : String(ymd || '');
+  }
+  function todayYmd() {
+    return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+  }
+  function eventLabel(ev) {
+    return ev ? `${ev.dn || ev.d} · ${fmtDate(ev.date)}` : '';
+  }
 
   function escapeHtml(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
@@ -167,7 +208,8 @@
    * - ส่งเวอร์ชันล่าสุด (v) ไปด้วย ถ้าข้อมูลไม่เปลี่ยน เซิร์ฟเวอร์ตอบสั้น ๆ ไม่ต้องโหลดทั้งก้อน
    * - เก็บ snapshot ไว้ในเครื่อง เปิดหน้ามาแสดงผลได้ทันทีระหว่างรอข้อมูลใหม่
    */
-  const SNAP_KEY = 'solar_people_snapshot_v2';
+  const SNAP_KEY = 'solar_people_snapshot_v3'; // + '_' + EventID (แต่ละรอบงานมี snapshot ของตัวเอง ไม่ปนกัน)
+  const snapKey = () => { const e = eventStore.get(); return e ? SNAP_KEY + '_' + e.id : null; };
 
   function expand(r) {
     return {
@@ -199,23 +241,49 @@
   const list = {
     current: null,
     snapshot() {
+      this.current = null;
       try {
-        const raw = localStorage.getItem(SNAP_KEY);
+        const key = snapKey();
+        const raw = key && localStorage.getItem(key);
         if (raw) this.current = expand(JSON.parse(raw));
       } catch (e) { this.current = null; }
       return this.current;
     },
-    /** รับผลจาก API (list/checkin/undo) คืนค่า true ถ้าข้อมูลเปลี่ยน */
+    /** รับผลจาก API (list/checkin/undo/setCount) คืนค่า true ถ้าข้อมูลเปลี่ยน */
     accept(r) {
       if (r.same && this.current) return false;
       this.current = expand(r);
-      try { localStorage.setItem(SNAP_KEY, JSON.stringify(r)); } catch (e) { /* ignore */ }
+      try { const key = snapKey(); if (key) localStorage.setItem(key, JSON.stringify(r)); } catch (e) { /* ignore */ }
       return true;
     },
+    // รายชื่อของรอบงานต้องล็อกอิน (แต่ละเขตเห็นเฉพาะรอบของตัวเอง)
     async refresh() {
-      return this.accept(await api.get('list', this.current ? { f: 2, v: this.current.v } : { f: 2 }));
+      const s = session.get();
+      if (!s || !s.token) throw new ApiError('SESSION_EXPIRED', 'กรุณาเข้าสู่ระบบ');
+      return this.accept(await api.post('list', Object.assign({ token: s.token }, this.current ? { v: this.current.v } : {})));
     },
   };
+
+  /* ---------- แถบแสดงรอบงานที่ใช้อยู่ (ทุกหน้าของเจ้าหน้าที่) ---------- */
+  function renderEventBar() {
+    const old = document.querySelector('.event-bar');
+    if (old) old.remove();
+    const top = document.querySelector('.topbar');
+    if (!top || window.APP_PUBLIC || window.APP_NO_EVENT_BAR) return;
+    const s = session.get();
+    const ev = eventStore.get();
+    if (!s || !s.token || !ev) return;
+    const bar = document.createElement('div');
+    bar.className = 'event-bar no-print';
+    const today = todayYmd();
+    const when = ev.date === today ? '<span class="eb-tag ok">วันนี้</span>'
+      : `<span class="eb-tag warn">${ev.date < today ? 'ย้อนหลัง' : 'ล่วงหน้า'}</span>`;
+    bar.innerHTML = `<div class="wrap"><span class="eb-main">📍 <b>${escapeHtml(ev.dn || ev.d)}</b> · วันที่ <b>${escapeHtml(fmtDate(ev.date))}</b></span>${when}`
+      + `<span class="eb-note">ข้อมูลที่บันทึกจะเป็นของรอบนี้</span><a class="eb-change" href="select.html">เปลี่ยนเขต / วันที่</a></div>`;
+    if (ev.date !== today) bar.classList.add('off-day');
+    top.insertAdjacentElement('afterend', bar);
+  }
+  document.addEventListener('DOMContentLoaded', renderEventBar);
 
   /* ---------- ตรวจข้อมูลผู้เข้างาน (ใช้ร่วมกันทุกหน้า ให้ตรงกับฝั่งเซิร์ฟเวอร์ใน gas/Code.js) ---------- */
   const validate = {
@@ -274,8 +342,18 @@
     if (!btn) return;
     const s = session.get();
     btn.hidden = !(s && s.token);
-    btn.addEventListener('click', () => { session.clear(); location.href = 'checkin.html'; });
+    btn.addEventListener('click', () => { session.clear(); eventStore.clear(); location.href = 'checkin.html'; });
   });
 
-  window.App = { cfg, api, session, list, summarize, validate, postRetry, ApiError, escapeHtml, matches, fmtTime, fmtClock, toast, poll };
+  /** หน้าของเจ้าหน้าที่: ต้องมีรอบงานที่เลือกไว้ ไม่มี → ไปหน้าเลือกเขต/วันที่ (คืน null) */
+  function requireEvent() {
+    const ev = eventStore.get();
+    if (!ev) { location.replace('select.html'); return null; }
+    return ev;
+  }
+
+  window.App = {
+    cfg, api, session, list, summarize, validate, postRetry, ApiError, escapeHtml, matches, fmtTime, fmtClock, toast, poll,
+    ev: eventStore, requireEvent, renderEventBar, fmtDate, todayYmd, eventLabel,
+  };
 })();

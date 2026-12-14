@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=18">
+  <link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
   <header class="topbar">
@@ -29,14 +29,15 @@
   <main class="wrap reg-wrap">
     <!-- ===== ไม่มีรหัสงาน ===== -->
     <section id="noCodeView" class="card reg-card" hidden>
-      <h1>กรุณาสแกน QR Code</h1>
-      <p class="muted">ลิงก์นี้ไม่มีรหัสงาน หรือรหัสงานไม่ถูกต้อง กรุณาสแกน QR Code ที่จุดลงทะเบียนหน้างานอีกครั้ง</p>
+      <h1 id="blockTitle">กรุณาสแกน QR Code</h1>
+      <p class="muted" id="blockMsg">ลิงก์นี้ไม่มีรหัสงาน หรือรหัสงานไม่ถูกต้อง กรุณาสแกน QR Code ที่จุดลงทะเบียนหน้างานอีกครั้ง</p>
     </section>
 
     <!-- ===== ฟอร์มลงทะเบียน ===== -->
     <section id="formView" hidden>
       <div class="card reg-card">
         <h1>ลงทะเบียนผู้เข้างาน</h1>
+        <p id="evInfo" style="margin:0 0 6px;font-weight:600;color:var(--brand)" hidden></p>
         <p class="muted">1 คน ลงทะเบียน 1 ครั้ง หากมาจากบริษัทเดียวกันหลายคน ให้แต่ละคนลงทะเบียนของตัวเอง</p>
 
         <!-- ขั้นที่ 1: เลือกบริษัท -->
@@ -110,8 +111,9 @@
     <p class="muted" style="text-align:center;margin:16px 0 32px"><a href="manual.pdf" download="คู่มือการใช้งาน.pdf">ดาวน์โหลดคู่มือการใช้งาน (PDF)</a></p>
   </main>
 
+  <script>window.APP_PUBLIC = true;</script>
   <script src="js/config.js?v=14"></script>
-  <script src="js/common.js?v=15"></script>
+  <script src="js/common.js?v=16"></script>
   <script>
     (function () {
       const { api, escapeHtml, matches, fmtClock, toast } = window.App;
@@ -120,7 +122,16 @@
       const MAX_RESULTS = 30;
       const state = { companies: [], picked: null };
 
-      const code = (new URLSearchParams(location.search).get('code') || '').trim();
+      const params = new URLSearchParams(location.search);
+      const code = (params.get('code') || '').trim();
+      const eid = (params.get('e') || '').trim(); // รอบงาน (เขต + วันที่) จาก QR
+      const BAD_QR = ['BAD_CODE', 'NO_EVENT'];
+      const BAD_QR_MSG = 'ลิงก์นี้ไม่มีรหัสงาน หรือรหัสงานไม่ถูกต้อง กรุณาสแกน QR Code ที่จุดลงทะเบียนหน้างานอีกครั้ง';
+      function block(title, msg) {
+        $('blockTitle').textContent = title;
+        $('blockMsg').textContent = msg;
+        show('noCodeView');
+      }
 
       function show(view) {
         ['noCodeView', 'formView', 'doneView'].forEach((id) => { $(id).hidden = id !== view; });
@@ -140,7 +151,7 @@
       function loadDone() {
         let d = null;
         try { d = JSON.parse(localStorage.getItem(DONE_KEY) || 'null'); } catch (e) { d = null; }
-        if (d && d.code === code && Date.now() - (d.savedAt || 0) < DONE_MAX_AGE_MS) return d;
+        if (d && d.code === code && d.e === eid && Date.now() - (d.savedAt || 0) < DONE_MAX_AGE_MS) return d;
         try { localStorage.removeItem(DONE_KEY); } catch (e) { /* ignore */ }
         return null;
       }
@@ -243,13 +254,14 @@
           // BUSY = คิวเต็ม ยังไม่ได้บันทึก จึงส่งซ้ำอัตโนมัติได้อย่างปลอดภัย
           // ถ้าเน็ตหลุดหลังบันทึกแล้วกดส่งซ้ำ เซิร์ฟเวอร์จะตอบสำเร็จพร้อมเวลาเดิม (ไม่ขึ้นว่าเบอร์ซ้ำ)
           const company = state.offlist ? { offlist: true, companyName } : { id: state.picked.id };
-          const r = await App.postRetry('register', Object.assign({ code, name, position, email, phone }, company),
+          const r = await App.postRetry('register', Object.assign({ e: eid, code, name, position, email, phone }, company),
             () => { btn.textContent = 'มีผู้ลงทะเบียนจำนวนมาก กำลังลองใหม่…'; });
-          const done = { time: r.time, company: r.company, id: r.id, name: r.name, code, savedAt: Date.now() };
+          const done = { time: r.time, company: r.company, id: r.id, name: r.name, code, e: eid, savedAt: Date.now() };
           try { localStorage.setItem(DONE_KEY, JSON.stringify(done)); } catch (err) { /* ignore */ }
           showDone(r);
         } catch (err) {
-          if (err.code === 'BAD_CODE') { show('noCodeView'); return; }
+          if (BAD_QR.indexOf(err.code) >= 0) { block('กรุณาสแกน QR Code', BAD_QR_MSG); return; }
+          if (err.code === 'EVENT_CLOSED' || err.code === 'EVENT_DATE') { block('ลงทะเบียนไม่ได้', err.message); return; }
           fail(err.code === 'NETWORK' ? 'ส่งข้อมูลไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วกดลงทะเบียนอีกครั้ง' : err.message);
         } finally {
           btn.disabled = false;
@@ -258,16 +270,26 @@
       });
 
       /* ---------- เริ่มต้น ---------- */
-      if (!code) { show('noCodeView'); return; }
+      if (!code || !eid) { show('noCodeView'); return; }
       const done = loadDone();
       if (done) { showDone(done); } else { show('formView'); }
 
       // โหลดรายชื่อบริษัทครั้งเดียว (ไม่รีเฟรชอัตโนมัติ เพื่อลดโหลดเซิร์ฟเวอร์)
-      const snap = App.list.snapshot();
-      if (snap) state.companies = snap.companies;
-      App.list.refresh()
-        .then(() => { state.companies = App.list.current.companies; renderResults(); })
-        .catch((err) => { if (!state.companies.length) toast('โหลดรายชื่อบริษัทไม่สำเร็จ กรุณารีเฟรชหน้า', 'error'); });
+      App.api.post('regInit', { e: eid, code })
+        .then((r) => {
+          state.companies = r.companies.map((x) => ({ id: x[0], name: x[1] }));
+          $('evInfo').textContent = `📍 ${r.event.dn} · ${App.fmtDate(r.event.date)}`;
+          $('evInfo').hidden = false;
+          if (r.event.status === 'closed') block('ปิดการลงทะเบียนแล้ว', 'การลงทะเบียนของงานนี้ปิดแล้ว');
+          else if (r.event.date !== r.event.today) {
+            block(r.event.date > r.event.today ? 'ยังไม่ถึงวันงาน' : 'งานนี้สิ้นสุดแล้ว', 'วันงาน ' + App.fmtDate(r.event.date));
+          }
+          renderResults();
+        })
+        .catch((err) => {
+          if (BAD_QR.indexOf(err.code) >= 0) { block('กรุณาสแกน QR Code', BAD_QR_MSG); return; }
+          if (!state.companies.length) toast('โหลดรายชื่อบริษัทไม่สำเร็จ กรุณารีเฟรชหน้า', 'error');
+        });
     })();
   </script>
 </body>

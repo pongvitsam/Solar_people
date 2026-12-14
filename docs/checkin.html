@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=18">
+  <link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
   <header class="topbar">
@@ -28,7 +28,7 @@
       <a class="link" href="index.html">แดชบอร์ด</a>
       <a class="link" href="staff-register.html">ลงทะเบียน</a>
       <a class="link" href="manual.pdf" download="คู่มือการใช้งาน.pdf">คู่มือ (PDF)</a>
-      <a class="link" id="adminLink" href="admin.html" hidden>จัดการผู้ใช้</a>
+      <a class="link" id="adminLink" href="admin.html" hidden>ผู้ดูแลระบบ</a>
       <button class="link" id="logout" type="button" hidden>ออกจากระบบ</button>
     </div>
   </header>
@@ -140,20 +140,41 @@
   <!-- ===== Modal: confirm undo ===== -->
   <dialog id="undoDialog">
     <form method="dialog" id="undoForm">
-      <h3>ยกเลิกการลงทะเบียน?</h3>
+      <h3>ลบการลงทะเบียนนี้?</h3>
       <p class="company" id="undoName"></p>
-      <p style="color:var(--muted);margin-top:-8px">สถานะจะกลับเป็น "ยังไม่มา" และบันทึกประวัติไว้ในแท็บ Log</p>
+      <p style="color:var(--muted);margin-top:-8px">การเช็คอินของบริษัทนี้จะถูกลบ สถานะกลับเป็น "ยังไม่มา" และบันทึกประวัติไว้ในแท็บ Log</p>
       <div class="actions">
         <button class="btn btn-ghost" type="button" id="undoCancel">ไม่ใช่</button>
-        <button class="btn btn-danger" type="submit" id="undoOk">ยกเลิกการลงทะเบียน</button>
+        <button class="btn btn-danger" type="submit" id="undoOk">ลบการลงทะเบียน</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ===== Modal: แก้จำนวนคน (เฉพาะผู้ดูแลระบบ) ===== -->
+  <dialog id="editDialog">
+    <form method="dialog" id="editForm">
+      <h3>แก้จำนวนผู้เข้างาน</h3>
+      <p class="company" id="editName"></p>
+      <div class="field">
+        <label for="editCount">จำนวนผู้เข้างานที่เจ้าหน้าที่บันทึก (คน)</label>
+        <div class="stepper">
+          <button type="button" data-estep="-1" aria-label="ลดจำนวน">−</button>
+          <input id="editCount" type="number" inputmode="numeric" min="1" max="999" value="1" required>
+          <button type="button" data-estep="1" aria-label="เพิ่มจำนวน">+</button>
+        </div>
+      </div>
+      <p class="muted" id="editSelf" style="margin:-6px 0 14px;font-size:.88rem" hidden></p>
+      <div class="actions">
+        <button class="btn btn-ghost" type="button" id="editCancel">ยกเลิก</button>
+        <button class="btn btn-primary" type="submit" id="editOk">บันทึกจำนวน</button>
       </div>
     </form>
   </dialog>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <script src="js/config.js?v=14"></script>
-  <script src="js/common.js?v=15"></script>
-  <script src="js/export.js?v=14"></script>
+  <script src="js/common.js?v=16"></script>
+  <script src="js/export.js?v=15"></script>
   <script>
     (function () {
       const { api, cfg, session, escapeHtml, matches, fmtTime, fmtClock, toast, poll } = window.App;
@@ -162,24 +183,33 @@
       const MAX_SHOWN = 100; // แสดงสูงสุดครั้งละ 100 รายการ ให้ค้นหาเพื่อหาที่เหลือ
 
       $('eventName').textContent = cfg.EVENT_NAME;
+      const isAdmin = () => { const x = session.get(); return !!(x && x.user && x.user.role === 'admin'); };
 
       /* ---------- Auth ---------- */
       function showLogin(message) {
         session.clear();
+        App.ev.clear();
         $('appView').hidden = true;
         $('loginView').hidden = false;
         ['who', 'logout', 'adminLink'].forEach((id) => { $(id).hidden = true; });
+        const bar = document.querySelector('.event-bar');
+        if (bar) bar.remove();
         $('loginError').textContent = message || '';
         $('username').focus();
       }
 
       function showApp(s) {
+        const ev = App.requireEvent(); // ยังไม่ได้เลือกเขต/วันที่ → ไปหน้าเลือก
+        if (!ev) return;
         $('loginView').hidden = true;
         $('appView').hidden = false;
         $('who').hidden = false;
         $('who').textContent = '👤 ' + s.user.name;
         $('logout').hidden = false;
         $('adminLink').hidden = s.user.role !== 'admin';
+        App.renderEventBar();
+        $('notice').hidden = ev.status !== 'closed';
+        if (ev.status === 'closed') $('notice').textContent = 'รอบงานนี้ปิดแล้ว — เจ้าหน้าที่บันทึกเพิ่มไม่ได้ (ผู้ดูแลระบบยังแก้ไขได้)';
         render(); // วาดจาก snapshot ทันที (ถ้าข้อมูลไม่เปลี่ยน load() จะไม่วาดซ้ำ)
         if (!state.poller) state.poller = poll(load, cfg.REFRESH_MS);
         else state.poller.now();
@@ -216,7 +246,7 @@
       /* ---------- Data ---------- */
       async function load() {
         if ($('appView').hidden) return;
-        if ($('checkinDialog').open || $('undoDialog').open) return; // ไม่รีเฟรชระหว่างกดยืนยัน
+        if ($('checkinDialog').open || $('undoDialog').open || $('editDialog').open) return; // ไม่รีเฟรชระหว่างกดยืนยัน
         if (state.pending.size) return; // รอให้รายการที่กำลังบันทึกเสร็จก่อน
         const writesAtStart = state.writes;
         try {
@@ -224,7 +254,7 @@
           // ถ้ามีการเช็คอิน/ยกเลิกระหว่างรอ ข้อมูลชุดนี้อาจเก่ากว่า ให้ทิ้งไป
           if (state.writes !== writesAtStart || state.pending.size) return;
           setData(App.list.current, changed);
-          $('notice').hidden = true;
+          if ((App.ev.get() || {}).status !== 'closed') $('notice').hidden = true;
         } catch (e) {
           $('live').classList.add('error');
           $('liveText').textContent = 'โหลดข้อมูลไม่สำเร็จ';
@@ -306,7 +336,9 @@
             <div class="item-actions">
             <button class="btn btn-ghost" data-people="${escapeHtml(c.id)}" title="ดู/เพิ่มรายชื่อผู้เข้างานของบริษัทนี้">👥 ผู้เข้างาน${c.self ? ` (${c.self})` : ''}</button>
             ${c.offlist ? '' : c.staff
-              ? `<button class="btn btn-ghost" data-undo="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''}>${busy ? 'กำลังบันทึก…' : 'ยกเลิก'}</button>`
+              ? (isAdmin()
+                ? `<button class="btn btn-ghost" data-edit="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''} title="แก้จำนวนคน">${busy ? 'กำลังบันทึก…' : '✎ แก้จำนวน'}</button><button class="btn btn-ghost" data-undo="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''} title="ลบการลงทะเบียน">🗑 ลบ</button>`
+                : '')
               : `<button class="btn ${c.arrived ? 'btn-ghost' : 'btn-primary'}" data-checkin="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''}>${busy ? 'กำลังบันทึก…' : (c.arrived ? '+ บันทึกเพิ่ม' : '✔ มาแล้ว')}</button>`}
             </div>
           </article>`;
@@ -331,8 +363,10 @@
       $('list').addEventListener('click', (e) => {
         const ci = e.target.closest('[data-checkin]');
         const un = e.target.closest('[data-undo]');
+        const ed = e.target.closest('[data-edit]');
         if (ci) openCheckin(byId(ci.dataset.checkin));
         if (un) openUndo(byId(un.dataset.undo));
+        if (ed) openEdit(byId(ed.dataset.edit));
         const pe = e.target.closest('[data-people]');
         if (pe) openPeople(byId(pe.dataset.people));
       });
@@ -487,6 +521,29 @@
         $('undoName').textContent = c.name;
         $('undoDialog').showModal();
       }
+      // แก้จำนวนที่เจ้าหน้าที่บันทึกไว้ (เฉพาะผู้ดูแลระบบ) — ไม่รวมคนที่ลงทะเบียนเอง ซึ่งลบรายคนได้ที่ปุ่ม "ผู้เข้างาน"
+      function openEdit(c) {
+        if (!c) return;
+        state.target = c;
+        const self = c.self || 0;
+        $('editName').textContent = c.name;
+        $('editCount').value = Math.max(1, (c.count || 1) - self);
+        $('editSelf').hidden = !self;
+        $('editSelf').textContent = self ? `ยังไม่รวมผู้ที่ลงทะเบียนรายคนอีก ${self} คน (แก้ได้ที่ปุ่ม "ผู้เข้างาน")` : '';
+        $('editDialog').showModal();
+        $('editCount').select();
+      }
+      document.querySelectorAll('[data-estep]').forEach((b) => b.addEventListener('click', () => {
+        $('editCount').value = Math.min(999, Math.max(1, (parseInt($('editCount').value, 10) || 1) + Number(b.dataset.estep)));
+      }));
+      $('editCancel').addEventListener('click', () => $('editDialog').close());
+      $('editForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const count = parseInt($('editCount').value, 10);
+        if (!(count >= 1 && count <= 999)) { toast('จำนวนคนต้องอยู่ระหว่าง 1–999', 'error'); return; }
+        $('editDialog').close();
+        run('setCount', state.target, { count }, `✔ แก้จำนวนของ "${state.target.name}" เป็น ${count} คนแล้ว`);
+      });
 
       document.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => {
         const v = Math.min(999, Math.max(1, (parseInt($('count').value, 10) || 1) + Number(b.dataset.step)));
@@ -507,7 +564,7 @@
       $('undoForm').addEventListener('submit', (e) => {
         e.preventDefault();
         $('undoDialog').close();
-        run('undo', state.target, {}, `ยกเลิกการลงทะเบียน "${state.target.name}" แล้ว`);
+        run('undo', state.target, {}, `ลบการลงทะเบียน "${state.target.name}" แล้ว`);
       });
 
       // อัปเดตหน้าจอทันที (optimistic) แล้วค่อยยืนยันกับเซิร์ฟเวอร์ ถ้าล้มเหลวจะคืนค่าเดิม
@@ -518,14 +575,16 @@
         const self = c.self || 0;
         const patch = action === 'checkin'
           ? { arrived: true, staff: true, count: self + extra.count, time: c.time || Date.now(), by: s.user.name }
-          : { arrived: self > 0, staff: false, count: self, time: self ? c.time : 0, by: self ? 'ลงทะเบียนเอง' : '' };
+          : action === 'setCount'
+            ? { count: self + extra.count }
+            : { arrived: self > 0, staff: false, count: self, time: self ? c.time : 0, by: self ? 'ลงทะเบียนเอง' : '' };
         state.writes++;
         state.pending.set(c.id, patch);
         state.busy.add(c.id);
         applyPending();
         render();
         try {
-          const r = await App.postRetry(action, Object.assign({ token: s.token, id: c.id, f: 2 }, extra));
+          const r = await App.postRetry(action, Object.assign({ token: s.token, id: c.id }, extra));
           state.pending.delete(c.id);
           state.busy.delete(c.id);
           App.list.accept(r);

@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=18">
+  <link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
   <header class="topbar">
@@ -37,6 +37,14 @@
     <div id="notice" class="notice" hidden></div>
 
     <div id="content" hidden>
+      <div class="section-title"><h1>รอบงานที่ใช้อยู่</h1></div>
+      <section class="card pick-card no-print" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <div style="flex:1 1 220px"><b id="evTitle"></b><div class="muted" id="evSub" style="font-size:.88rem"></div></div>
+        <span class="ev-status" id="evStatus"></span>
+        <button class="btn btn-ghost" type="button" id="evToggle"></button>
+        <a class="btn btn-ghost" href="select.html">เปลี่ยนเขต / วันที่</a>
+      </section>
+
       <div class="section-title">
         <h1>QR Code ลงทะเบียนผู้เข้างาน</h1>
         <button class="btn btn-brand no-print" type="button" id="printQr">🖨 พิมพ์ QR</button>
@@ -65,6 +73,7 @@
         <div class="export-row"><div><b>ผู้เข้างานรายคน</b><span class="muted">ชื่อ · ตำแหน่ง · อีเมล · เบอร์โทร (ไม่รวมข้อมูลทดสอบ)</span></div><span class="export-btns"><button class="btn btn-brand" type="button" data-export="people" data-fmt="xlsx">⬇ Excel</button><button class="btn btn-ghost" type="button" data-export="people" data-fmt="pdf">⬇ PDF</button></span></div>
       </section>
 
+      <div id="usersSection">
       <div class="section-title">
         <h1>เพิ่มเจ้าหน้าที่</h1>
         <a class="btn btn-ghost" id="sheetLink" href="#" target="_blank" rel="noopener" hidden>เปิด Google Sheet ↗</a>
@@ -89,33 +98,50 @@
             <option value="admin">ผู้ดูแลระบบ</option>
           </select>
         </div>
+        <div class="field" style="flex:1 1 100%">
+          <label>เขตที่เข้าใช้งานได้ (เจ้าหน้าที่/แอดมินเห็นเฉพาะข้อมูลของเขตที่เลือก)</label>
+          <div class="dist-picker" id="nDistricts"></div>
+        </div>
         <button class="btn btn-brand" type="submit">+ เพิ่มผู้ใช้</button>
       </form>
 
       <div class="section-title"><h2>รายชื่อผู้ใช้ <span id="userCount" style="color:var(--muted);font-weight:400"></span></h2></div>
       <div class="card table-wrap">
         <table>
-          <thead><tr><th>Username</th><th>ชื่อที่แสดง</th><th>สิทธิ์</th><th>สถานะ</th><th></th></tr></thead>
+          <thead><tr><th>Username</th><th>ชื่อที่แสดง</th><th>สิทธิ์</th><th>เขต</th><th>สถานะ</th><th></th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
       </div>
-      <p style="color:var(--muted);font-size:.9rem;margin:12px 0 24px">ผู้ใช้ที่ถูกปิดหรือลบจะใช้งานต่อไม่ได้ทันที</p>
+      <p style="color:var(--muted);font-size:.9rem;margin:12px 0 24px">ผู้ใช้ที่ถูกปิดหรือลบจะใช้งานต่อไม่ได้ทันที · ผู้ดูแลระบบที่เลือก "ทุกเขต" คือผู้ดูแลส่วนกลาง (จัดการผู้ใช้ได้) ส่วนผู้ดูแลที่เลือกบางเขตจัดการได้เฉพาะรอบงานของเขตตัวเอง</p>
+      </div>
 
       <div class="section-title"><h1 style="color:var(--danger)">รีเซตข้อมูลการลงทะเบียน</h1></div>
       <section class="card" style="padding:16px;border-color:var(--danger);margin-bottom:40px">
-        <p style="margin:0 0 6px"><b>ล้างผู้เข้างานทุกคน และสถานะ “มาแล้ว” ของทุกบริษัท</b> เพื่อเริ่มงานใหม่</p>
-        <p class="muted" style="margin:0 0 12px;font-size:.9rem">ระบบสำรองข้อมูลเป็นแท็บใหม่ใน Google Sheet ก่อนล้างทุกครั้ง (ชื่อขึ้นต้นด้วย “สำรอง_”) ไม่ลบรายชื่อบริษัท ผู้ใช้ รหัสงาน และประวัติ Log</p>
+        <p style="margin:0 0 6px"><b>ล้างผู้เข้างานทุกคน และสถานะ “มาแล้ว” ของทุกบริษัท ในรอบงานนี้เท่านั้น</b> (เขต/วันที่อื่นไม่ถูกแตะ)</p>
+        <p class="muted" style="margin:0 0 12px;font-size:.9rem">ระบบสำรองข้อมูลของรอบนี้เป็นแท็บใหม่ใน Google Sheet ก่อนล้างทุกครั้ง (ชื่อขึ้นต้นด้วย “สำรอง_”) ไม่ลบรายชื่อบริษัท ผู้ใช้ รหัสงาน และประวัติ Log</p>
         <button class="btn btn-danger" type="button" id="resetBtn">รีเซตข้อมูลการลงทะเบียน…</button>
       </section>
       </div>
     </div>
   </main>
 
+  <dialog id="districtDialog">
+    <form method="dialog" id="dgForm">
+      <h3>แก้เขตที่เข้าใช้งานได้</h3>
+      <p class="company" id="dgUser"></p>
+      <div class="dist-picker" id="dgPicker" style="margin-bottom:16px"></div>
+      <div class="actions">
+        <button class="btn btn-ghost" type="button" id="dgCancel">ยกเลิก</button>
+        <button class="btn btn-primary" type="submit">บันทึก</button>
+      </div>
+    </form>
+  </dialog>
+
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <script src="js/config.js?v=14"></script>
-  <script src="js/common.js?v=15"></script>
-  <script src="js/export.js?v=14"></script>
+  <script src="js/common.js?v=16"></script>
+  <script src="js/export.js?v=15"></script>
   <script>
     (function () {
       const { api, session, escapeHtml, toast } = window.App;
@@ -129,11 +155,37 @@
       }
 
       if (!s || !s.token) { fail('กรุณาเข้าสู่ระบบด้วยบัญชีผู้ดูแลระบบก่อน', true); return; }
+      if (s.user.role !== 'admin') { fail('หน้านี้สำหรับผู้ดูแลระบบเท่านั้น', false); return; }
+      if (!App.requireEvent()) return;
       $('who').textContent = '👤 ' + s.user.name;
+      const central = (s.user.districts || []).indexOf('ALL') >= 0; // ผู้ดูแลส่วนกลาง = สิทธิ์ทุกเขต
+      let districts = [];
+      const distName = (id) => { const d = districts.find((x) => x.id === id); return d ? d.name : id; };
+
+      /* ---------- เลือกเขตของผู้ใช้ (checkbox) ---------- */
+      function pickerHtml(selected) {
+        const all = selected.indexOf('ALL') >= 0;
+        return `<label><input type="checkbox" value="ALL" ${all ? 'checked' : ''}> <b>ทุกเขต</b></label>`
+          + districts.map((d) => `<label><input type="checkbox" value="${escapeHtml(d.id)}" ${!all && selected.indexOf(d.id) >= 0 ? 'checked' : ''} ${all ? 'disabled' : ''}> ${escapeHtml(d.name)}</label>`).join('');
+      }
+      function bindPicker(box) {
+        box.addEventListener('change', (e) => {
+          if (e.target.value !== 'ALL') return;
+          box.querySelectorAll('input').forEach((i) => { if (i.value !== 'ALL') { i.disabled = e.target.checked; if (e.target.checked) i.checked = false; } });
+        });
+      }
+      const pickedDistricts = (box) => Array.from(box.querySelectorAll('input:checked')).map((i) => i.value);
+      bindPicker($('nDistricts'));
 
       function render(d) {
         $('content').hidden = false;
         $('notice').hidden = true;
+        districts = d.districts || districts;
+        if (!$('nDistricts').dataset.ready || $('nDistricts').dataset.n !== String(districts.length)) {
+          $('nDistricts').innerHTML = pickerHtml([]);
+          $('nDistricts').dataset.ready = '1';
+          $('nDistricts').dataset.n = String(districts.length);
+        }
         if (d.sheetUrl) { $('sheetLink').href = d.sheetUrl; $('sheetLink').hidden = false; }
         $('userCount').textContent = `(${d.users.length})`;
         const me = s.user.username.toLowerCase();
@@ -143,10 +195,12 @@
           return `<tr class="${u.active ? '' : 'off'}">
             <td><b>${un}</b>${self ? ' <small style="color:var(--muted)">(คุณ)</small>' : ''}</td>
             <td>${escapeHtml(u.name)}</td>
-            <td><span class="role ${u.role}">${u.role === 'admin' ? 'ผู้ดูแลระบบ' : 'เจ้าหน้าที่'}</span></td>
+            <td><span class="role ${u.role}">${u.role === 'admin' ? (u.districts.indexOf('ALL') >= 0 ? 'ผู้ดูแลส่วนกลาง' : 'ผู้ดูแลเขต') : 'เจ้าหน้าที่'}</span></td>
+            <td><div class="dist-tags">${u.districts.length ? (u.districts.indexOf('ALL') >= 0 ? '<span class="role">ทุกเขต</span>' : u.districts.map((x) => `<span class="role">${escapeHtml(distName(x))}</span>`).join('')) : '<span class="role admin">ยังไม่กำหนดเขต</span>'}</div></td>
             <td>${u.active ? 'ใช้งาน' : 'ปิดใช้งาน'}${u.hasPassword ? '' : ' <span class="role admin">ยังไม่มีรหัสผ่าน</span>'}</td>
             <td style="text-align:right">
               <button class="btn btn-ghost" data-act="password" data-u="${un}">ตั้งรหัสผ่าน</button>
+              ${self ? '' : `<button class="btn btn-ghost" data-act="districts" data-u="${un}" data-d="${escapeHtml(u.districts.join(','))}">แก้เขต</button>`}
               ${self ? '' : `
                 <button class="btn btn-ghost" data-act="role" data-u="${un}" data-v="${u.role === 'admin' ? 'staff' : 'admin'}">${u.role === 'admin' ? 'ลดเป็นเจ้าหน้าที่' : 'ตั้งเป็นแอดมิน'}</button>
                 <button class="btn btn-ghost" data-act="active" data-u="${un}" data-v="${u.active ? '0' : '1'}">${u.active ? 'ปิดใช้งาน' : 'เปิดใช้งาน'}</button>
@@ -181,9 +235,11 @@
         if (password.length < 6) { toast('รหัสผ่านต้องยาวอย่างน้อย 6 ตัวอักษร', 'error'); $('nPass').focus(); return; }
         const btn = e.submitter;
         if (btn) btn.disabled = true;
-        const ok = await call('addUser', { username, password, name: $('nName').value.trim(), role: $('nRole').value }, `เพิ่มผู้ใช้ ${username} แล้ว`);
+        const dsel = pickedDistricts($('nDistricts'));
+        if (!dsel.length) { toast('กรุณาเลือกเขตอย่างน้อย 1 เขต หรือ "ทุกเขต"', 'error'); if (btn) btn.disabled = false; return; }
+        const ok = await call('addUser', { username, password, name: $('nName').value.trim(), role: $('nRole').value, districts: dsel }, `เพิ่มผู้ใช้ ${username} แล้ว`);
         if (btn) btn.disabled = false;
-        if (ok) { $('addForm').reset(); $('nUser').focus(); }
+        if (ok) { $('addForm').reset(); $('nDistricts').innerHTML = pickerHtml([]); $('nUser').focus(); }
       });
 
       $('rows').addEventListener('click', (e) => {
@@ -196,6 +252,8 @@
           call('updateUser', { username, active: b.dataset.v === '1' }, 'บันทึกแล้ว');
         } else if (b.dataset.act === 'role') {
           call('updateUser', { username, role: b.dataset.v }, 'บันทึกแล้ว');
+        } else if (b.dataset.act === 'districts') {
+          openDistrictDialog(username, b.dataset.d ? b.dataset.d.split(',') : []);
         } else if (b.dataset.act === 'password') {
           const password = prompt(`ตั้งรหัสผ่านใหม่ให้ "${username}" (อย่างน้อย 6 ตัวอักษร)`);
           if (password == null) return;
@@ -229,7 +287,7 @@
       }
 
       function showCode(code) {
-        const url = new URL('register.html?code=' + encodeURIComponent(code), location.href).toString();
+        const url = new URL('register.html?e=' + encodeURIComponent(App.ev.get().id) + '&code=' + encodeURIComponent(code), location.href).toString();
         $('codeInput').value = code;
         $('qrLink').textContent = url;
         $('qr').innerHTML = '';
@@ -264,14 +322,14 @@
 
       /* ---------- รีเซตข้อมูลการลงทะเบียน ---------- */
       $('resetBtn').addEventListener('click', async () => {
-        if (!confirm('รีเซตข้อมูลการลงทะเบียนทั้งหมด?\n\nผู้เข้างานทุกคนและสถานะ "มาแล้ว" ของทุกบริษัทจะถูกล้าง (มีแท็บสำรองใน Google Sheet)')) return;
+        if (!confirm('รีเซตข้อมูลการลงทะเบียนของรอบ ' + App.eventLabel(App.ev.get()) + ' ?\n\nผู้เข้างานทุกคนและสถานะ "มาแล้ว" ของรอบนี้จะถูกล้าง (มีแท็บสำรองใน Google Sheet)')) return;
         const word = prompt('พิมพ์ RESET (ตัวพิมพ์ใหญ่) เพื่อยืนยัน');
         if (word !== 'RESET') { if (word !== null) toast('ยกเลิกการรีเซต: พิมพ์ยืนยันไม่ตรง', 'error'); return; }
         const btn = $('resetBtn');
         btn.disabled = true;
         try {
           const r = await App.postRetry('resetRegistrations', { token: s.token, confirm: word });
-          try { localStorage.removeItem('solar_people_snapshot_v2'); localStorage.removeItem('solar_people_registered'); } catch (e) { /* ignore */ }
+          try { localStorage.removeItem('solar_people_snapshot_v3_' + App.ev.get().id); localStorage.removeItem('solar_people_registered'); } catch (e) { /* ignore */ }
           toast(`รีเซตแล้ว: ผู้เข้างาน ${r.people} คน, บริษัท ${r.companies} แห่ง`, 'ok');
           if (r.backups.length) alert('สำรองข้อมูลไว้ในแท็บ:\n' + r.backups.join('\n'));
         } catch (err) {
@@ -282,7 +340,56 @@
         }
       });
 
-      call('users', {}).then((ok) => { if (ok) loadCode(); });
+      /* ---------- รอบงาน: เปิด/ปิด ---------- */
+      function renderEvent() {
+        const ev = App.ev.get();
+        $('evTitle').textContent = App.eventLabel(ev);
+        $('evSub').textContent = 'รหัสรอบ ' + ev.id;
+        $('evStatus').className = 'ev-status ' + ev.status;
+        $('evStatus').textContent = ev.status === 'closed' ? 'ปิดแล้ว' : 'เปิดอยู่';
+        $('evToggle').textContent = ev.status === 'closed' ? 'เปิดรอบนี้อีกครั้ง' : 'ปิดรอบนี้';
+        App.renderEventBar();
+      }
+      $('evToggle').addEventListener('click', async () => {
+        const ev = App.ev.get();
+        const closing = ev.status !== 'closed';
+        if (closing && !confirm('ปิดรอบนี้?\nเจ้าหน้าที่และผู้เข้างานจะลงทะเบียนเพิ่มไม่ได้ (ผู้ดูแลระบบยังแก้ไขได้ และเปิดรอบอีกครั้งได้)')) return;
+        try {
+          const r = await App.postRetry('setEventStatus', { token: s.token, status: closing ? 'closed' : 'open' });
+          App.ev.set(Object.assign({}, ev, { status: r.event.status }));
+          renderEvent();
+          toast(closing ? 'ปิดรอบแล้ว' : 'เปิดรอบแล้ว', 'ok');
+        } catch (err) {
+          if (err.code === 'SESSION_EXPIRED') { session.clear(); fail(err.message, true); } else toast(err.message, 'error');
+        }
+      });
+
+      /* ---------- แก้เขตของผู้ใช้ ---------- */
+      function openDistrictDialog(username, current) {
+        $('dgUser').textContent = username;
+        $('dgPicker').innerHTML = pickerHtml(current);
+        $('dgPicker').dataset.u = username;
+        $('districtDialog').showModal();
+      }
+      bindPicker($('dgPicker'));
+      $('dgCancel').addEventListener('click', () => $('districtDialog').close());
+      $('dgForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const sel = pickedDistricts($('dgPicker'));
+        if (!sel.length) { toast('กรุณาเลือกเขตอย่างน้อย 1 เขต หรือ "ทุกเขต"', 'error'); return; }
+        $('districtDialog').close();
+        call('updateUser', { username: $('dgPicker').dataset.u, districts: sel }, 'บันทึกเขตแล้ว');
+      });
+
+      // รายการผู้ใช้/เขต: เฉพาะผู้ดูแลส่วนกลาง — ผู้ดูแลเขตเห็นเฉพาะรอบงาน QR ส่งออก รีเซต
+      renderEvent();
+      if (central) {
+        call('users', {}).then((ok) => { if (ok) loadCode(); });
+      } else {
+        $('usersSection').hidden = true;
+        $('content').hidden = false;
+        loadCode();
+      }
     })();
   </script>
 </body>

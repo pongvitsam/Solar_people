@@ -5,7 +5,8 @@
   const { api, session, escapeHtml, toast } = window.App;
 
   const expFmt = new Intl.DateTimeFormat('th-TH', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' });
-  const stamp = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+  const stamp = () => { const e = window.App.ev.get(); return e ? e.id : new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' }); }; // EventID เช่น D03-20261215
+const evText = () => window.App.eventLabel(window.App.ev.get());
   const fmtT = (ms) => (ms ? expFmt.format(new Date(ms)) : '');
 
   async function companies() {
@@ -77,7 +78,7 @@ table { border-collapse: collapse; width: 100%; }
 th, td { border: 1px solid #999; padding: 3px 5px; text-align: left; vertical-align: top; word-break: break-word; }
 th { background: #eee; } thead { display: table-header-group; } tr { break-inside: avoid; }
 </style></head><body>
-<h1>${escapeHtml(spec.title)} · โซลาร์ภาคประชาชน</h1>
+<h1>${escapeHtml(spec.title)} · โซลาร์ภาคประชาชน${evText() ? ' · ' + escapeHtml(evText()) : ''}</h1>
 <p>${escapeHtml(sub)}</p>
 <table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
 </body></html>`);

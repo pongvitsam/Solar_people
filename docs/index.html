@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=18">
+  <link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
   <header class="topbar">
@@ -78,7 +78,7 @@
   </main>
 
   <script src="js/config.js?v=14"></script>
-  <script src="js/common.js?v=15"></script>
+  <script src="js/common.js?v=16"></script>
   <script>
     (function () {
       const { api, cfg, escapeHtml, matches, fmtTime, fmtClock, poll } = window.App;
@@ -88,6 +88,16 @@
 
       $('eventName').textContent = cfg.EVENT_NAME;
       document.title = 'แดชบอร์ด · ' + cfg.EVENT_NAME;
+
+      // แดชบอร์ดแสดงข้อมูลของเขต/วันที่ที่เลือก จึงต้องล็อกอินและเลือกรอบงานก่อน (แต่ละเขตเห็นเฉพาะของตัวเอง)
+      const sess = App.session.get();
+      if (!sess || !sess.token) {
+        $('notice').hidden = false;
+        $('notice').innerHTML = 'กรุณาเข้าสู่ระบบเจ้าหน้าที่ก่อน — <a href="checkin.html">เข้าสู่ระบบ</a>';
+        document.querySelector('main').querySelectorAll('section, .toolbar').forEach((el) => { el.hidden = true; });
+        return;
+      }
+      if (!App.requireEvent()) return;
 
       const q = $('q');
       const searchBox = $('searchBox');
@@ -158,6 +168,7 @@
         } catch (e) {
           $('live').classList.add('error');
           $('liveText').textContent = 'โหลดข้อมูลไม่สำเร็จ';
+          if (e.code === 'SESSION_EXPIRED') { App.session.clear(); location.href = 'checkin.html'; return; }
           if (!data || e.code === 'NO_CONFIG' || e.code === 'NOT_SETUP') {
             $('notice').hidden = false;
             $('notice').textContent = e.message;

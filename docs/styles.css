@@ -382,3 +382,36 @@ body { padding-bottom: env(safe-area-inset-bottom); }
 
 /* เมนูด้านบน: ลำดับคงที่ทุกหน้า ไฮไลต์หน้าปัจจุบัน */
 .topbar .link[aria-current="page"] { background: rgba(255,255,255,.2); opacity: 1; font-weight: 600; }
+
+/* ===== แถบรอบงาน (เขต + วันที่) ===== */
+.event-bar { background: var(--accent-soft); border-bottom: 1px solid var(--border); color: var(--text); }
+.event-bar .wrap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 42px; padding-top: 6px; padding-bottom: 6px; font-size: .95rem; }
+.event-bar.off-day { background: var(--danger-soft); }
+.event-bar .eb-tag { font-size: .78rem; font-weight: 600; padding: 2px 10px; border-radius: 999px; }
+.event-bar .eb-tag.ok { background: var(--ok-soft); color: var(--ok); }
+.event-bar .eb-tag.warn { background: var(--danger); color: #fff; }
+.event-bar .eb-note { color: var(--muted); font-size: .85rem; }
+.event-bar .eb-change { margin-left: auto; font-size: .88rem; color: var(--brand); font-weight: 600; text-decoration: none; }
+.event-bar .eb-change:hover { text-decoration: underline; }
+@media (max-width: 600px) { .event-bar .eb-note { display: none; } }
+
+/* ===== หน้าเลือกเขต / วันที่ ===== */
+.pick-wrap { max-width: 720px; margin: 0 auto; padding-top: 24px; padding-bottom: 40px; }
+.pick-wrap h1 { margin: 0 0 4px; font-size: 1.5rem; }
+.pick-card { padding: 18px; margin-bottom: 16px; }
+.pick-card h2 { margin: 0 0 12px; font-size: 1.1rem; }
+.ev-list { display: grid; gap: 8px; }
+.ev-item { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.ev-item.today { border-color: var(--ok); background: var(--ok-soft); }
+.ev-item .ev-date { font-weight: 600; font-size: 1.05rem; flex: 1 1 160px; }
+.ev-item .ev-date small { display: block; font-weight: 400; color: var(--muted); font-size: .8rem; }
+.ev-status { font-size: .78rem; padding: 2px 10px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+.ev-status.open { background: var(--ok-soft); color: var(--ok); }
+.ev-status.closed { background: var(--danger-soft); color: var(--danger); }
+.ev-new { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.ev-new .field { margin: 0; flex: 1 1 180px; }
+.dist-picker { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.dist-picker label { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; color: var(--text); cursor: pointer; }
+.dist-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.dist-tags .role { white-space: nowrap; }
+@media print { .event-bar { display: none !important; } }

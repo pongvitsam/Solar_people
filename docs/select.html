@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>เลือกเขตและวันที่</title>
+  <meta name="theme-color" content="#74065f">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="ลงทะเบียน กฟภ.">
+  <link rel="preconnect" href="https://script.google.com">
+  <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=19">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap">
+      <div class="brand"><span class="logo"><img src="img/pea-logo.png" alt="PEA การไฟฟ้าส่วนภูมิภาค" width="120" height="44"></span><div class="brand-text"><small id="orgName">การไฟฟ้าส่วนภูมิภาค</small><span id="eventName" data-fixed="1">เลือกเขตและวันที่</span></div></div>
+      <span class="who" id="who"></span>
+      <a class="link" href="manual.pdf" download="คู่มือการใช้งาน.pdf">คู่มือ (PDF)</a>
+      <button class="link" id="logout" data-global-logout type="button" hidden>ออกจากระบบ</button>
+    </div>
+  </header>
+
+  <main class="wrap pick-wrap">
+    <div id="notice" class="notice" hidden></div>
+
+    <div id="content" hidden>
+      <h1>เลือกเขตและวันที่ที่จะใช้งาน</h1>
+      <p class="muted" style="margin:0 0 18px">ข้อมูลที่บันทึกทั้งหมดจะเป็นของเขตและวันที่ที่เลือก แต่ละเขตเห็นเฉพาะข้อมูลของเขตตัวเอง</p>
+
+      <section class="card pick-card">
+        <h2>1. เขต</h2>
+        <div class="field" style="margin:0">
+          <label for="district" class="sr-only">เขต</label>
+          <select id="district"></select>
+        </div>
+      </section>
+
+      <section class="card pick-card">
+        <h2>2. วันที่</h2>
+        <div id="evList" class="ev-list"></div>
+        <h2 style="margin-top:18px">เปิดรอบงานวันใหม่</h2>
+        <form id="newForm" class="ev-new" novalidate>
+          <div class="field">
+            <label for="newDate">วันที่ประชุม</label>
+            <input id="newDate" type="date" required>
+          </div>
+          <button class="btn btn-brand" type="submit" id="newBtn">เปิดรอบและเข้าใช้งาน</button>
+        </form>
+        <p class="muted" id="newHint" style="margin:10px 0 0;font-size:.88rem"></p>
+      </section>
+    </div>
+  </main>
+
+  <script>window.APP_NO_EVENT_BAR = true; window.APP_NO_EVENT_REDIRECT = true;</script>
+  <script src="js/config.js?v=14"></script>
+  <script src="js/common.js?v=16"></script>
+  <script>
+    (function () {
+      const { api, session, escapeHtml, toast, fmtDate, todayYmd } = window.App;
+      const $ = (id) => document.getElementById(id);
+      const s = session.get();
+      const state = { districts: [], events: [], today: todayYmd(), district: '' };
+
+      function fail(msg, toLogin) {
+        $('content').hidden = true;
+        $('notice').hidden = false;
+        $('notice').innerHTML = escapeHtml(msg) + (toLogin ? ' — <a href="checkin.html">เข้าสู่ระบบ</a>' : '');
+      }
+      if (!s || !s.token) { location.replace('checkin.html'); return; }
+      $('who').textContent = '👤 ' + s.user.name;
+      const isAdmin = s.user.role === 'admin';
+
+      const statusTag = (st) => `<span class="ev-status ${st}">${st === 'closed' ? 'ปิดแล้ว' : 'เปิดอยู่'}</span>`;
+
+      function choose(ev) {
+        App.ev.set(ev);
+        location.href = 'checkin.html';
+      }
+
+      function renderEvents() {
+        const mine = state.events.filter((e) => e.d === state.district);
+        $('evList').innerHTML = mine.length ? mine.map((e) => `
+          <div class="ev-item ${e.date === state.today ? 'today' : ''}">
+            <div class="ev-date">${escapeHtml(fmtDate(e.date))}<small>${e.date === state.today ? 'วันนี้' : (e.date < state.today ? 'ผ่านมาแล้ว' : 'ล่วงหน้า')}</small></div>
+            ${statusTag(e.status)}
+            <button class="btn ${e.date === state.today ? 'btn-primary' : 'btn-ghost'}" type="button" data-pick="${escapeHtml(e.id)}">เข้าใช้งาน</button>
+          </div>`).join('') : '<div class="empty muted">ยังไม่มีรอบงานของเขตนี้ — เปิดรอบวันใหม่ด้านล่าง</div>';
+      }
+
+      function renderAll() {
+        $('content').hidden = false;
+        $('notice').hidden = true;
+        if (!state.districts.length) {
+          fail('บัญชีนี้ยังไม่ได้กำหนดเขต กรุณาติดต่อผู้ดูแลระบบ', false);
+          return;
+        }
+        const sel = $('district');
+        sel.innerHTML = state.districts.map((d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)}</option>`).join('');
+        const last = App.ev.get();
+        state.district = last && state.districts.some((d) => d.id === last.d) ? last.d : state.districts[0].id;
+        sel.value = state.district;
+        sel.disabled = state.districts.length === 1;
+        renderEvents();
+        $('newDate').value = state.today;
+        $('newDate').disabled = !isAdmin; // เจ้าหน้าที่เปิดรอบได้เฉพาะวันนี้
+        $('newHint').textContent = isAdmin
+          ? 'ผู้ดูแลระบบเลือกวันที่ล่วงหน้าหรือย้อนหลังได้ — รอบงานของแต่ละวันแยกข้อมูลจากกัน'
+          : 'เจ้าหน้าที่เปิดรอบงานได้เฉพาะวันนี้ หากต้องการวันอื่นให้ผู้ดูแลระบบเปิดให้';
+      }
+
+      $('district').addEventListener('change', () => { state.district = $('district').value; renderEvents(); });
+      $('evList').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-pick]');
+        if (!b) return;
+        const ev = state.events.find((x) => x.id === b.dataset.pick);
+        if (ev) choose(ev);
+      });
+
+      $('newForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const date = $('newDate').value;
+        if (!date) { toast('กรุณาเลือกวันที่', 'error'); return; }
+        if (date !== state.today && !confirm(`เปิดรอบงานวันที่ ${fmtDate(date)} ซึ่งไม่ใช่วันนี้ ใช่หรือไม่?`)) return;
+        const btn = $('newBtn');
+        btn.disabled = true;
+        try {
+          const r = await App.postRetry('createEvent', { token: s.token, d: state.district, date });
+          choose(r.event);
+        } catch (err) {
+          if (err.code === 'SESSION_EXPIRED') { session.clear(); fail(err.message, true); }
+          else toast(err.message, 'error');
+          btn.disabled = false;
+        }
+      });
+
+      api.post('myEvents', { token: s.token }).then((r) => {
+        state.districts = r.districts;
+        state.events = r.events;
+        state.today = r.today;
+        renderAll();
+      }).catch((err) => {
+        if (err.code === 'SESSION_EXPIRED') { session.clear(); location.replace('checkin.html'); return; }
+        fail(err.message, false);
+      });
+    })();
+  </script>
+</body>
+</html>

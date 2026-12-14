@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=18">
+  <link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
   <header class="topbar">
@@ -104,7 +104,7 @@
   </main>
 
   <script src="js/config.js?v=14"></script>
-  <script src="js/common.js?v=15"></script>
+  <script src="js/common.js?v=16"></script>
   <script>
     (function () {
       const { session, escapeHtml, matches, fmtClock, toast } = window.App;
@@ -119,7 +119,9 @@
         $('notice').innerHTML = escapeHtml(msg) + (toLogin ? ' — <a href="checkin.html">เข้าสู่ระบบ</a>' : '');
       }
       if (!s || !s.token) { fail('กรุณาเข้าสู่ระบบเจ้าหน้าที่ก่อน', true); return; }
+      if (!App.requireEvent()) return; // ต้องเลือกเขต/วันที่ก่อน
       $('who').textContent = '👤 ' + s.user.name;
+      if (App.ev.get().status === 'closed' && s.user.role !== 'admin') fail('รอบงานนี้ปิดแล้ว ลงทะเบียนเพิ่มไม่ได้', false);
 
       function show(view) {
         $('formView').hidden = view !== 'formView';
@@ -246,7 +248,10 @@
       if (snap) state.companies = snap.companies;
       App.list.refresh()
         .then(() => { state.companies = App.list.current.companies; renderResults(); })
-        .catch(() => { if (!state.companies.length) toast('โหลดรายชื่อบริษัทไม่สำเร็จ กรุณารีเฟรชหน้า', 'error'); });
+        .catch((err) => {
+          if (err.code === 'SESSION_EXPIRED') { session.clear(); fail(err.message, true); return; }
+          if (!state.companies.length) toast('โหลดรายชื่อบริษัทไม่สำเร็จ กรุณารีเฟรชหน้า', 'error');
+        });
     })();
   </script>
 </body>
