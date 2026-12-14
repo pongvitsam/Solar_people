@@ -518,7 +518,12 @@ function handle_(p) {
   try {
     const fn = ROUTES[p.action];
     if (!fn) throw new AppError('BAD_ACTION', 'ไม่รู้จักคำสั่ง: ' + p.action);
-    return json_({ ok: true, data: fn(p) });
+    const data = fn(p);
+    // __raw = JSON ที่สร้างไว้แล้ว (เช่นรายชื่อบริษัทกว่า 1 MB) ส่งตรง ไม่ต้อง parse/stringify ซ้ำทุกคำขอ
+    if (data && typeof data.__raw === 'string') {
+      return ContentService.createTextOutput('{"ok":true,"data":' + data.__raw + '}').setMimeType(ContentService.MimeType.JSON);
+    }
+    return json_({ ok: true, data });
   } catch (err) {
     if (err instanceof AppError) return json_({ ok: false, code: err.code, error: err.message });
     console.error(err);
@@ -838,7 +843,7 @@ function moveEntry_(p) {
   dropListCache_(nid);
   invalidateEvents_();
   if (id.indexOf(OFFLIST_PREFIX) === 0) syncOfflistSheet_();
-  const name = (companyIndex_()[id]) || id;
+  const name = companyName_(id) || id;
   log_('MOVE_ENTRY', { id, name: `${name}: ${ev.date} → ${date}${phone ? ' (เฉพาะ ' + phone + ')' : ''}` }, movedPeople, user, ev.id);
   return { movedCheckin, movedPeople, created, event: evOut_(target) };
 }
@@ -954,10 +959,8 @@ function regInit_(p) {
   if (!code || code !== ev.code) {
     throw new AppError('BAD_CODE', 'รหัสงานไม่ถูกต้อง กรุณาสแกน QR Code ที่จุดลงทะเบียนหน้างาน');
   }
-  return {
-    event: { dn: districtName_(ev.d), date: ev.date, status: ev.status, today: today_() },
-    companies: JSON.parse(masterJson_()),
-  };
+  const event = { dn: districtName_(ev.d), date: ev.date, status: ev.status, today: today_() };
+  return { __raw: '{"event":' + JSON.stringify(event) + ',"companies":' + masterJson_() + '}' };
 }
 
 /* ------------------------------------------------------------------ */
@@ -978,10 +981,42 @@ function readMaster_() {
   return out;
 }
 
-const LIST_TTL_SEC = 5; // การลงทะเบียนเองไม่ล้าง cache ทุกครั้ง จึงเห็นผลภายใน ~5 วินาที
+const LIST_TTL_SEC = 8; // การลงทะเบียนเองไม่ล้าง cache ทุกครั้ง จึงเห็นผลภายใน ~8 วินาที
 const CHUNK = 90000;
 
 /** รายชื่อหลักแบบย่อ [[id, name], ...] ใช้กับหน้าลงทะเบียนสาธารณะ (cache 2 นาที แบ่งเป็นชิ้น) */
+/** รายชื่อบริษัทแก้ใน Sheet นาน ๆ ครั้ง: cache ไว้นาน ลดการอ่าน Sheet 20,000 แถวซ้ำ (แก้แล้วอยากให้เห็นทันที → รัน refreshCompanyCache ใน editor) */
+const MASTER_TTL_SEC = 900;
+
+/** [[PEA No., ชื่อ, เลขที่ มท.], ...] จาก cache (3 คอลัมน์ ใช้สร้างรายการของเจ้าหน้าที่) */
+function masterRows_() {
+  const cache = CacheService.getScriptCache();
+  const head = cache.get('mm_head');
+  if (head) {
+    const { v, n } = JSON.parse(head);
+    const keys = Array.from({ length: n }, (_, i) => 'mm_' + v + '_' + i);
+    const got = cache.getAll(keys);
+    if (!keys.some((k) => got[k] == null)) return JSON.parse(keys.map((k) => got[k]).join(''));
+  }
+  const rows = readMaster_();
+  const json = JSON.stringify(rows);
+  const v = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, json, Utilities.Charset.UTF_8)).slice(0, 10);
+  const n = Math.ceil(json.length / CHUNK) || 1;
+  const parts = {};
+  for (let i = 0; i < n; i++) parts['mm_' + v + '_' + i] = json.slice(i * CHUNK, (i + 1) * CHUNK);
+  cache.putAll(parts, MASTER_TTL_SEC + 30);
+  cache.put('mm_head', JSON.stringify({ v, n }), MASTER_TTL_SEC);
+  return rows;
+}
+
+/** รันใน Apps Script editor หลังแก้รายชื่อบริษัทในแท็บ Companies เพื่อให้เห็นผลทันที (ไม่รันก็เห็นเองภายใน ~15 นาที) */
+function refreshCompanyCache() {
+  const cache = CacheService.getScriptCache();
+  cache.removeAll(['mst_head', 'mm_head', 'cidx_ok']);
+  bumpListGen_();
+  Logger.log('ล้าง cache รายชื่อบริษัทแล้ว');
+}
+
 function masterJson_() {
   const cache = CacheService.getScriptCache();
   const head = cache.get('mst_head');
@@ -996,8 +1031,8 @@ function masterJson_() {
   const n = Math.ceil(json.length / CHUNK) || 1;
   const parts = {};
   for (let i = 0; i < n; i++) parts['mst_' + v + '_' + i] = json.slice(i * CHUNK, (i + 1) * CHUNK);
-  cache.putAll(parts, 150);
-  cache.put('mst_head', JSON.stringify({ v, n }), 120);
+  cache.putAll(parts, MASTER_TTL_SEC + 30);
+  cache.put('mst_head', JSON.stringify({ v, n }), MASTER_TTL_SEC);
   return json;
 }
 
@@ -1113,7 +1148,7 @@ function listCompanies_(p) {
   }
   const cache = CacheService.getScriptCache();
   const gen = cache.get('list_gen');
-  const list = buildList_(readMaster_(), readCheckins_(eid).byId, regAgg_(eid));
+  const list = buildList_(masterRows_(), readCheckins_(eid).byId, regAgg_(eid));
   // ถ้าระหว่างอ่านมีการเขียนข้อมูล (gen เปลี่ยน) ข้อมูลชุดนี้อาจเก่ากว่า cache ที่เพิ่งเขียน จึงไม่เขียนทับ
   if (cache.get('list_gen') === gen) cacheList_(eid, list);
   if (clientV && clientV === list.v) return { v: list.v, same: true };
@@ -1135,7 +1170,7 @@ function mutateCheckin_(ev, id, fn) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) throw new AppError('BUSY', 'ระบบมีผู้ใช้งานพร้อมกันจำนวนมาก กรุณาลองอีกครั้ง');
   try {
-    const master = readMaster_();
+    const master = masterRows_();
     const m = master.find((x) => x[0] === target);
     if (!m) throw new AppError('NOT_FOUND', 'ไม่พบบริษัทนี้ในรายชื่อ (อาจถูกลบหรือแก้ไขใน Sheet)');
     const ck = readCheckins_(ev.id);
@@ -1262,29 +1297,54 @@ function appendRegRows_(sh, rows) {
   const r = sh.getLastRow() + 1;
   const need = r + rows.length - 1 - sh.getMaxRows();
   if (need > 0) sh.insertRowsAfter(sh.getMaxRows(), Math.max(need, 200));
-  const range = sh.getRange(r, 1, rows.length, REG_HEADERS.length);
-  range.setNumberFormats(rows.map(() => REG_FORMATS));
-  range.setValues(rows);
+  ensureRegFormats_(sh);
+  sh.getRange(r, 1, rows.length, REG_HEADERS.length).setValues(rows);
 }
 
-/** ดัชนี PEA No. → ชื่อบริษัท (อ่านแค่ 2 คอลัมน์, cache 60 วินาที) */
-function companyIndex_() {
-  const cache = CacheService.getScriptCache();
-  const hit = cache.get('cidx');
-  if (hit) return JSON.parse(hit);
-  const sh = ss_().getSheetByName(SHEET.COMPANIES);
-  const last = sh.getLastRow();
-  const idx = {};
-  if (last >= 2) {
-    sh.getRange(2, 1, last - 1, 2).getValues().forEach((r) => {
-      const id = String(r[0]).trim();
-      const name = String(r[1]).trim();
-      if (id && name) idx[id] = name;
-    });
+/**
+ * ตั้งรูปแบบ "ข้อความ" ให้ทุกแถวของ Registrations ไว้ล่วงหน้าครั้งเดียว (แล้วจำจำนวนแถวที่ตั้งแล้วไว้)
+ * แทนการตั้งทุกครั้งที่บันทึกคน 1 คน ซึ่งช้าและอยู่ในช่วงถือ lock — เบอร์ไม่ถูกตัด 0 และข้อความที่ขึ้นต้นด้วย = ไม่ถูกตีเป็นสูตร
+ */
+function ensureRegFormats_(sh) {
+  const props = PropertiesService.getScriptProperties();
+  const done = Number(props.getProperty('REG_FMT_ROWS') || 0);
+  const max = sh.getMaxRows();
+  if (done === max) return;
+  if (max > done) {
+    const from = Math.max(done, 1) + 1;
+    const n = max - from + 1;
+    sh.getRange(from, 1, n, REG_HEADERS.length).setNumberFormats(Array.from({ length: n }, () => REG_FORMATS));
   }
-  const json = JSON.stringify(idx);
-  if (Utilities.newBlob(json).getBytes().length < 95000) cache.put('cidx', json, 60);
-  return idx;
+  props.setProperty('REG_FMT_ROWS', String(max));
+}
+
+const CIDX_BUCKETS = 128;
+function cidxBucket_(id) {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return h % CIDX_BUCKETS;
+}
+
+/**
+ * ชื่อบริษัทจาก PEA No. (ว่าง = ไม่มี) — เดิมเก็บดัชนีทั้งหมดเป็น cache ก้อนเดียวซึ่งเกิน 100 KB เมื่อมี 20,000 บริษัท จึงไม่เคยติด cache
+ * และทุกการลงทะเบียนต้องอ่าน Sheet ใหม่ ตอนนี้แบ่งเป็น bucket เล็ก ๆ อ่านจาก cache แค่ก้อนเดียว
+ */
+function companyName_(id) {
+  id = String(id || '').trim();
+  if (!id) return '';
+  const cache = CacheService.getScriptCache();
+  if (cache.get('cidx_ok')) {
+    const b = cache.get('cidx_' + cidxBucket_(id));
+    if (b != null) return JSON.parse(b)[id] || '';
+  }
+  const buckets = [];
+  for (let i = 0; i < CIDX_BUCKETS; i++) buckets.push({});
+  masterRows_().forEach((m) => { const mid = String(m[0]).trim(); if (mid) buckets[cidxBucket_(mid)][mid] = String(m[1]).trim(); });
+  const parts = {};
+  buckets.forEach((o, i) => { parts['cidx_' + i] = JSON.stringify(o); });
+  cache.putAll(parts, MASTER_TTL_SEC + 30);
+  cache.put('cidx_ok', '1', MASTER_TTL_SEC);
+  return buckets[cidxBucket_(id)][id] || '';
 }
 
 const OFFLIST_PREFIX = 'X-';
@@ -1395,7 +1455,7 @@ function addPerson_(p, opt) {
     if (companyName.length < 2 || companyName.length > 150) throw new AppError('BAD_INPUT', 'กรุณากรอกชื่อบริษัท/หน่วยงาน');
     id = offlistId_(companyName);
   } else {
-    companyName = companyIndex_()[id];
+    companyName = companyName_(id);
     if (!companyName) throw new AppError('NOT_FOUND', 'ไม่พบบริษัทนี้ในรายชื่อ กรุณาติดต่อโต๊ะลงทะเบียน');
   }
   const row = [id, companyName];
