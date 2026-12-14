@@ -356,7 +356,7 @@
               ? (isAdmin()
                 ? `<button class="btn btn-ghost" data-edit="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''} title="แก้จำนวนคน">${busy ? 'กำลังบันทึก…' : '✎ แก้จำนวน'}</button><button class="btn btn-ghost" data-undo="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''} title="ลบการลงทะเบียน">🗑 ลบ</button>`
                 : '')
-              : `<button class="btn ${c.arrived ? 'btn-ghost' : 'btn-primary'}" data-checkin="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''}>${busy ? 'กำลังบันทึก…' : (c.arrived ? '+ บันทึกเพิ่ม' : '✔ มาแล้ว')}</button>`}
+              : ''}
             </div>
           </article>`;
         }).join('') + (more > 0 ? `<div class="card empty">และอีก ${more} รายการ — พิมพ์ชื่อหรือ PEA No. เพื่อค้นหา</div>` : '');
