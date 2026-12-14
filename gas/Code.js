@@ -1878,7 +1878,8 @@ function listUsers_(p) {
       .filter((u) => u.username && canManageUser_(me, u)),
     districts: isCentral_(me) ? readDistricts_() : readDistricts_().filter((d) => me.districts.indexOf(d.id) >= 0),
     central: isCentral_(me),
-    sheetUrl: ss_().getUrl(),
+    // ลิงก์ Google Sheet ให้เฉพาะแอดมินกลาง — เขตอื่นต้องไม่เห็นที่อยู่ของฐานข้อมูล
+    sheetUrl: isCentral_(me) ? ss_().getUrl() : '',
   };
 }
 
