@@ -75,6 +75,7 @@
       </section>
 
       <div id="usersSection">
+      <div id="allEventsSection">
       <div class="section-title"><h1>รอบงานทั้งหมด (ทุกเขต)</h1></div>
       <p class="muted no-print" style="margin:-6px 0 10px;font-size:.9rem">ข้อมูลที่ผ่านมาแล้วถูกรวมเป็นรอบตามวันที่ของแต่ละวัน กด "เข้าไปดู" เพื่อเปิดดู/แก้ไข ถ้าเขตยังไม่ถูกต้องเลือกเขตใหม่ในช่อง "เขต" ได้</p>
       <div class="card table-wrap no-print" style="margin-bottom:24px">
@@ -82,6 +83,7 @@
           <thead><tr><th>วันที่</th><th>เขต</th><th>สถานะ</th><th>บริษัท</th><th>ผู้เข้างาน (คน)</th><th></th></tr></thead>
           <tbody id="allEvents"><tr><td colspan="6" class="muted">กำลังโหลด…</td></tr></tbody>
         </table>
+      </div>
       </div>
 
       <div class="section-title">
@@ -170,7 +172,7 @@
       $('who').textContent = '👤 ' + s.user.name;
       const central = (s.user.districts || []).indexOf('ALL') >= 0; // ผู้ดูแลส่วนกลาง = สิทธิ์ทุกเขต
       // แอดมินเขต: เพิ่ม/แก้/ลบได้เฉพาะ "เจ้าหน้าที่" ในเขตที่ตัวเองดูแล (ตรวจที่เซิร์ฟเวอร์ด้วย)
-      if (!central) $('nRoleField').hidden = true;
+      if (!central) { $('nRoleField').hidden = true; $('allEventsSection').hidden = true; } // ตารางรอบงานทุกเขต = แอดมินกลางเท่านั้น
       let districts = [];
       const distName = (id) => { const d = districts.find((x) => x.id === id); return d ? d.name : id; };
 
@@ -446,7 +448,10 @@
           evAll.districts = r.districts;
           evAll.events = r.events;
           renderAllEvents();
-        } catch (err) { toast(err.message, 'error'); }
+        } catch (err) {
+          $('allEvents').innerHTML = `<tr><td colspan="6" class="muted">โหลดรายการรอบงานไม่สำเร็จ: ${escapeHtml(err.message)}</td></tr>`;
+          toast(err.message, 'error');
+        }
       }
       $('allEvents').addEventListener('click', async (e) => {
         const d = e.target.closest('[data-del]');
