@@ -480,6 +480,7 @@ const ROUTES = {
   allEvents: (p) => allEvents_(p),
   moveEvent: (p) => moveEvent_(p),
   deleteEvent: (p) => deleteEvent_(p),
+  moveEntry: (p) => moveEntry_(p),
   createEvent: (p) => createEvent_(p),
   setEventStatus: (p) => setEventStatus_(p),
   getEventCode: (p) => { const a = eventAuth_(p, true); return { code: a.ev.code, event: evOut_(a.ev) }; },
@@ -768,6 +769,77 @@ function deleteEvent_(p) {
   if (people) syncOfflistSheet_();
   log_('EVENT_DELETE', { id: eid, name: `ลบรอบ ${districtName_(ev.d)} ${ev.date} (ผู้เข้างาน ${people} คน, บริษัท ${companies})` }, people, user, eid);
   return { deleted: eid, people, companies, backups };
+}
+
+/**
+ * ย้ายรายชื่อไปรอบวันอื่น "ในเขตเดียวกัน" (แอดมินของเขตนั้น) — กรณีลงทะเบียนข้ามวัน
+ * - ส่ง id (PEA No. / รหัสนอกรายชื่อ) อย่างเดียว = ย้ายทั้งบริษัท: เช็คอินของเจ้าหน้าที่ + ผู้ลงทะเบียนรายคนทุกคนของบริษัทนั้น
+ * - ส่ง phone ด้วย = ย้ายเฉพาะผู้ลงทะเบียนคนนั้น
+ * - date = วันที่ปลายทาง (รอบยังไม่มีจะถูกสร้างให้) เวลาที่บันทึกไว้เดิมไม่เปลี่ยน
+ */
+function moveEntry_(p) {
+  const { user, ev } = eventAuth_(p, true, { write: true });
+  const date = String(p.date || '').trim();
+  if (!validDate_(date)) throw new AppError('BAD_INPUT', 'วันที่ไม่ถูกต้อง');
+  const nid = eventId_(ev.d, date);
+  if (nid === ev.id) throw new AppError('BAD_INPUT', 'เลือกวันที่ที่ต่างจากรอบปัจจุบัน');
+  const id = String(p.id || '').trim();
+  if (!id) throw new AppError('BAD_INPUT', 'ไม่ได้ระบุบริษัท');
+  const phone = p.phone ? normPhone_(p.phone) : '';
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new AppError('BUSY', 'ระบบไม่ว่าง กรุณาลองอีกครั้ง');
+  let movedCheckin = false, movedPeople = 0, created = false, target;
+  try {
+    const evSh = sheet_(SHEET.EVENTS);
+    target = readEventsRaw_(evSh).find((e) => e.id === nid);
+    // ตรวจทุกอย่างก่อนเขียน เพื่อไม่ให้ย้ายค้างครึ่งทาง
+    const ck = sheet_(SHEET.CHECKINS);
+    const ckVals = ck.getLastRow() >= 2 ? ck.getRange(2, 1, ck.getLastRow() - 1, CHECKIN_HEADERS.length).getValues() : [];
+    let ckRow = -1;
+    if (!phone) {
+      ckRow = ckVals.findIndex((r) => String(r[K.EID]).trim() === ev.id && String(r[K.ID]).trim() === id);
+      if (ckRow >= 0 && ckVals.some((r) => String(r[K.EID]).trim() === nid && String(r[K.ID]).trim() === id)) {
+        throw new AppError('ALREADY', 'บริษัทนี้เช็คอินในวันที่ปลายทางแล้ว');
+      }
+    }
+    const reg = regSheet_();
+    const regVals = reg.getLastRow() >= 2 ? reg.getRange(2, 1, reg.getLastRow() - 1, REG_HEADERS.length).getValues() : [];
+    const regRows = [];
+    regVals.forEach((r, i) => {
+      if (String(r[R.EID]).trim() !== ev.id || String(r[R.ID]).trim() !== id) return;
+      if (phone && normPhone_(r[R.PHONE]) !== phone) return;
+      regRows.push(i);
+    });
+    const targetPhones = {};
+    regVals.forEach((r) => { if (String(r[R.EID]).trim() === nid) targetPhones[normPhone_(r[R.PHONE])] = true; });
+    regRows.forEach((i) => {
+      if (targetPhones[normPhone_(regVals[i][R.PHONE])]) {
+        throw new AppError('DUPLICATE', `เบอร์ ${normPhone_(regVals[i][R.PHONE])} ลงทะเบียนในวันที่ปลายทางแล้ว`);
+      }
+    });
+    if (ckRow < 0 && !regRows.length) throw new AppError('NOT_FOUND', 'ไม่พบรายการที่จะย้าย (อาจถูกย้ายหรือลบไปแล้ว)');
+
+    if (!target) {
+      appendEventRow_(evSh, [nid, ev.d, date, newEventCode_(), EV_OPEN, user.username, new Date()]);
+      target = { id: nid, d: ev.d, date, status: EV_OPEN };
+      created = true;
+    }
+    if (ckRow >= 0) { ck.getRange(ckRow + 2, K.EID + 1).setValue(nid); movedCheckin = true; }
+    regRows.forEach((i) => { reg.getRange(i + 2, R.EID + 1).setValue(nid); });
+    movedPeople = regRows.length;
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+  const cache = CacheService.getScriptCache();
+  if (phone) cache.remove(phoneKey_(ev.id, phone));
+  dropListCache_(ev.id);
+  dropListCache_(nid);
+  invalidateEvents_();
+  if (id.indexOf(OFFLIST_PREFIX) === 0) syncOfflistSheet_();
+  const name = (companyIndex_()[id]) || id;
+  log_('MOVE_ENTRY', { id, name: `${name}: ${ev.date} → ${date}${phone ? ' (เฉพาะ ' + phone + ')' : ''}` }, movedPeople, user, ev.id);
+  return { movedCheckin, movedPeople, created, event: evOut_(target) };
 }
 
 /** แก้ EventID ของแถวในคอลัมน์ที่ระบุ (เช่นย้ายรอบไปเขตอื่น) */

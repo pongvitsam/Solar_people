@@ -150,6 +150,24 @@
     </form>
   </dialog>
 
+  <!-- ===== Modal: ย้ายรายชื่อไปรอบวันอื่น (เฉพาะผู้ดูแลระบบ) ===== -->
+  <dialog id="moveDialog">
+    <form method="dialog" id="moveForm">
+      <h3>ย้ายไปรอบวันอื่น</h3>
+      <p class="company" id="moveName"></p>
+      <p class="muted" id="moveWhat" style="margin:-8px 0 14px;font-size:.9rem"></p>
+      <div class="field">
+        <label for="moveDate">ย้ายไปวันที่ (ในเขตเดียวกัน)</label>
+        <input id="moveDate" type="date" required>
+      </div>
+      <p class="error-text" id="moveError" role="alert"></p>
+      <div class="actions">
+        <button class="btn btn-ghost" type="button" id="moveCancel">ยกเลิก</button>
+        <button class="btn btn-primary" type="submit" id="moveOk">ย้าย</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- ===== Modal: แก้จำนวนคน (เฉพาะผู้ดูแลระบบ) ===== -->
   <dialog id="editDialog">
     <form method="dialog" id="editForm">
@@ -246,7 +264,7 @@
       /* ---------- Data ---------- */
       async function load() {
         if ($('appView').hidden) return;
-        if ($('checkinDialog').open || $('undoDialog').open || $('editDialog').open) return; // ไม่รีเฟรชระหว่างกดยืนยัน
+        if ($('checkinDialog').open || $('undoDialog').open || $('editDialog').open || $('moveDialog').open) return; // ไม่รีเฟรชระหว่างกดยืนยัน
         if (state.pending.size) return; // รอให้รายการที่กำลังบันทึกเสร็จก่อน
         const writesAtStart = state.writes;
         try {
@@ -335,6 +353,7 @@
             </div>
             <div class="item-actions">
             <button class="btn btn-ghost" data-people="${escapeHtml(c.id)}" title="ดู/เพิ่มรายชื่อผู้เข้างานของบริษัทนี้">👥 ผู้เข้างาน${c.self ? ` (${c.self})` : ''}</button>
+            ${isAdmin() && c.arrived && c.id ? `<button class="btn btn-ghost" data-move="${escapeHtml(c.id)}" title="ย้ายไปรอบวันอื่นของเขตนี้">📅 ย้ายวัน</button>` : ''}
             ${c.offlist ? '' : c.staff
               ? (isAdmin()
                 ? `<button class="btn btn-ghost" data-edit="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''} title="แก้จำนวนคน">${busy ? 'กำลังบันทึก…' : '✎ แก้จำนวน'}</button><button class="btn btn-ghost" data-undo="${escapeHtml(c.id)}" ${busy ? 'disabled' : ''} title="ลบการลงทะเบียน">🗑 ลบ</button>`
@@ -367,6 +386,8 @@
         if (ci) openCheckin(byId(ci.dataset.checkin));
         if (un) openUndo(byId(un.dataset.undo));
         if (ed) openEdit(byId(ed.dataset.edit));
+        const mv = e.target.closest('[data-move]');
+        if (mv) openMove(byId(mv.dataset.move));
         const pe = e.target.closest('[data-people]');
         if (pe) openPeople(byId(pe.dataset.people));
       });
@@ -384,7 +405,7 @@
               <div class="person-name">${escapeHtml(x.name)}${x.position ? ` <span class="muted">· ${escapeHtml(x.position)}</span>` : ''}</div>
               <div class="muted person-meta">📞 ${escapeHtml(x.phone)}${x.email ? ` · ${escapeHtml(x.email)}` : ''} · 🕒 ${x.time ? fmtClock(new Date(x.time)) + ' น.' : ''} · ${escapeHtml(x.channel)}</div>
             </div>
-            <button class="btn btn-ghost btn-sm" type="button" data-remove="${escapeHtml(x.phone)}" aria-label="ลบ ${escapeHtml(x.name)}">ลบ</button>
+            ${isAdmin() ? `<button class="btn btn-ghost btn-sm" type="button" data-pmove="${escapeHtml(x.phone)}" aria-label="ย้ายวัน ${escapeHtml(x.name)}">📅 ย้ายวัน</button>` : ''}<button class="btn btn-ghost btn-sm" type="button" data-remove="${escapeHtml(x.phone)}" aria-label="ลบ ${escapeHtml(x.name)}">ลบ</button>
           </div>`).join('') : '<div class="empty">ยังไม่มีรายชื่อผู้เข้างาน</div>';
       }
 
@@ -477,6 +498,12 @@
       });
 
       $('pplList').addEventListener('click', async (e) => {
+        const pm = e.target.closest('[data-pmove]');
+        if (pm) {
+          const person = people.list.find((x) => x.phone === pm.dataset.pmove);
+          if (person) openMove(people.company, person);
+          return;
+        }
         const b = e.target.closest('[data-remove]');
         if (!b) return;
         const person = people.list.find((x) => x.phone === b.dataset.remove);
@@ -521,6 +548,50 @@
         $('undoName').textContent = c.name;
         $('undoDialog').showModal();
       }
+      // ย้ายรายชื่อไปรอบวันอื่นในเขตเดียวกัน (ลงทะเบียนข้ามวัน): ทั้งบริษัท หรือเฉพาะผู้เข้างานคนเดียว
+      const mv = { company: null, person: null };
+      function openMove(c, person) {
+        if (!c || !c.id) return;
+        mv.company = c;
+        mv.person = person || null;
+        $('moveName').textContent = person ? `${person.name} (${c.name})` : c.name;
+        $('moveWhat').textContent = person
+          ? 'ย้ายเฉพาะผู้เข้างานคนนี้ไปรอบวันที่เลือก'
+          : 'ย้ายการเช็คอินและผู้เข้างานรายคนทั้งหมดของบริษัทนี้ไปรอบวันที่เลือก';
+        $('moveDate').value = App.ev.get().date;
+        $('moveError').textContent = '';
+        $('moveDialog').showModal();
+      }
+      $('moveCancel').addEventListener('click', () => $('moveDialog').close());
+      $('moveForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const date = $('moveDate').value;
+        const cur = App.ev.get();
+        if (!date) { $('moveError').textContent = 'กรุณาเลือกวันที่'; return; }
+        if (date === cur.date) { $('moveError').textContent = 'เลือกวันที่ที่ต่างจากรอบปัจจุบัน'; return; }
+        const s = session.get();
+        if (!s) { showLogin(); return; }
+        const btn = $('moveOk');
+        btn.disabled = true;
+        $('moveError').textContent = '';
+        try {
+          const r = await App.postRetry('moveEntry', Object.assign({ token: s.token, id: mv.company.id, date }, mv.person ? { phone: mv.person.phone } : {}));
+          $('moveDialog').close();
+          toast(`ย้าย "${mv.person ? mv.person.name : mv.company.name}" ไปวันที่ ${App.fmtDate(date)} แล้ว${r.created ? ' (เปิดรอบใหม่ให้)' : ''}`, 'ok');
+          if (mv.person) {
+            people.list = people.list.filter((x) => x.phone !== mv.person.phone);
+            renderPeople();
+          }
+          App.list.current = null;
+          await App.list.refresh();
+          setData(App.list.current, true);
+        } catch (err) {
+          if (!handleAuthError(err)) $('moveError').textContent = err.message;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
       // แก้จำนวนที่เจ้าหน้าที่บันทึกไว้ (เฉพาะผู้ดูแลระบบ) — ไม่รวมคนที่ลงทะเบียนเอง ซึ่งลบรายคนได้ที่ปุ่ม "ผู้เข้างาน"
       function openEdit(c) {
         if (!c) return;
